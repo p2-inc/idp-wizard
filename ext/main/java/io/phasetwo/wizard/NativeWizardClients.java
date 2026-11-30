@@ -24,7 +24,8 @@ final class NativeWizardClients {
   void register(KeycloakSessionFactory factory) {
     factory.register(
         event -> {
-          if (event instanceof RealmModel.RealmPostCreateEvent created) {
+          if (event instanceof RealmModel.RealmPostCreateEvent) {
+            RealmModel.RealmPostCreateEvent created = (RealmModel.RealmPostCreateEvent) event;
             configureClient(created.getCreatedRealm(), created.getKeycloakSession());
           } else if (event instanceof PostMigrationEvent) {
             configureExistingRealms(factory);

@@ -37,8 +37,8 @@ public class NativeWizardAdminProvider
         session
             .getKeycloakSessionFactory()
             .getProviderFactory(RealmResourceProvider.class, getId());
-    if (!(factory instanceof WizardResourceProviderFactory wizard)
-        || !wizard.usesNativeOrganizations()) {
+    if (!(factory instanceof WizardResourceProviderFactory)
+        || !((WizardResourceProviderFactory) factory).usesNativeOrganizations()) {
       throw new NotFoundException();
     }
     return new NativeOrganizations(session, permissions, adminEvent);
