@@ -19,6 +19,7 @@ import { useProtocolFilter } from "@/hooks/useProtocolFilter";
 import { useOrgAccess } from "@/hooks/useOrgAccess";
 import { GlobalAccessDeniedGate } from "@/components/org-access";
 import { getOrCreateAlias } from "@/lib/alias";
+import { getRuntimeConfig } from "@/runtime-config";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -43,9 +44,7 @@ function WizardPage() {
   const { org_id: orgId = null } = Route.useSearch();
   const { isEnabled, loading } = useProtocolFilter();
 
-  // Protocols can be disabled per realm (e.g. enableLdap=false). Wait for the
-  // config before deciding, then send direct links back to the protocol picker,
-  // which in turn falls back to the provider list when nothing is left.
+  // Send direct links for disabled protocols back to the protocol picker.
   if (!isEnabled(protocol as Protocol)) {
     if (loading) return null;
     return (
@@ -84,11 +83,12 @@ function OrgScopeGate({
   orgId: string | null;
   children: ReactNode;
 }) {
-  const { eligibleOrgs, realmAccess } = useOrgAccess();
-  if (orgId) return children;
+  const { nativeOrganizations: native } = getRuntimeConfig();
+  const { eligibleOrgs, realmAccess } = useOrgAccess(native);
+  if (orgId && !native) return children;
   if (realmAccess === "loading") return null;
   if (realmAccess === "denied") {
-    return <GlobalAccessDeniedGate hasOrgs={eligibleOrgs.length > 0} />;
+    return <GlobalAccessDeniedGate hasOrgs={eligibleOrgs.length > 0} native={native} />;
   }
   return children;
 }

@@ -22,6 +22,8 @@ export interface DescribeHttpErrorParams {
    * message so the admin knows what to ask for.
    */
   requiredRole?: string;
+  /** Native organization IdP writes require permission on the realm and organization. */
+  nativeOrgIdpWrite?: boolean;
   /**
    * Message for a 409 Conflict, when the action has a more helpful one than
    * the server's text (e.g. creating an IdP whose alias is already taken).
@@ -64,8 +66,12 @@ export function describeHttpError({
   fallback,
   scope,
   requiredRole,
+  nativeOrgIdpWrite,
   conflictMessage,
 }: DescribeHttpErrorParams): string {
+  if (status === 403 && nativeOrgIdpWrite) {
+    return 'This action requires the "manage-identity-providers" realm role and permission to manage the selected organization.';
+  }
   if (status === 401 || status === 403) {
     const base =
       requiredRole === "manage-identity-providers"

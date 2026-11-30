@@ -20,5 +20,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "openapi-codegen/**/*.ts", "playwright.config.ts", "e2e/**/*.ts", "wizards/**/*.ts"]
+  "include": ["vite.config.ts", "openapi-codegen/**/*.ts", "playwright.config.ts", "e2e/**/*.ts", "e2e-native/**/*.ts", "wizards/**/*.ts"]
 }

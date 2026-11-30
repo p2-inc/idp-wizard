@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures/test";
+import { test, expect, mockNativeBootstrap } from "./fixtures/test";
 import type { Page } from "@playwright/test";
 import { listOrgOptions, realmIdpAccess } from "../src/lib/org-access";
 
@@ -21,9 +21,93 @@ async function signInAs(page: Page, idToken: Record<string, unknown>) {
   }, idToken);
 }
 
+test.describe("native organization mode", () => {
+  test.beforeEach(async ({ page }) => {
+    await mockNativeBootstrap(page);
+  });
+
+  test("offers native organizations from every page and ignores Phase Two claims", async ({
+    page, providerSelector,
+  }) => {
+    await signInAs(page, {
+      resource_access: { "realm-management": { roles: ["manage-identity-providers"] } },
+      organizations: { "p2-org": { name: "Phase Two Organization", roles: IDP_ROLES } },
+    });
+    const offsets: number[] = [];
+    const phaseTwoRequests: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/orgs/")) phaseTwoRequests.push(r.url());
+    });
+    await page.route("**/admin/realms/wizard/organizations?*", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const first = Number(params.get("first"));
+      offsets.push(first);
+      const json = first === 0
+        ? Array.from({ length: Number(params.get("max")) }, (_, i) => ({
+          id: `id-${i}`, name: `Native organization ${i}`, enabled: i !== 0,
+        }))
+        : [{ id: "target", name: "Northwind", enabled: true }];
+      return route.fulfill({ json });
+    });
+
+    await providerSelector.goto();
+    await page.getByRole("button", { name: "Global (realm-wide)" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Phase Two Organization")).toHaveCount(0);
+    await expect(dialog.getByText("Native organization 0", { exact: true })).toHaveCount(0);
+    await dialog.getByRole("button", { name: /^Northwind/ }).click();
+    await expect(page).toHaveURL(/\?org_id=target$/);
+    await providerSelector.selectProvider("ADFS");
+    await expect(page).toHaveURL(/\/wizard\/adfs\/saml\?org_id=target$/);
+    expect(offsets).toEqual([0, 100]);
+    expect(phaseTwoRequests).toEqual([]);
+  });
+
+  test("a Phase Two organization role alone cannot open a native organization setup link", async ({ page }) => {
+    await signInAs(page, {
+      ...NO_REALM_ROLES,
+      organizations: { "org-a": { name: "Acme", roles: IDP_ROLES } },
+    });
+    await page.goto("/wizard/openid/oidc?org_id=org-a");
+    await expect(page.getByRole("alert")).toContainText("manage-identity-providers");
+    await expect(page.getByRole("alert")).toContainText("realm role");
+  });
+
+  test("a native SCIM deep link returns to setup choices for the same organization", async ({ page }) => {
+    await signInAs(page, REALM_ADMIN);
+    await page.goto("/wizard/okta/scim?org_id=org-a");
+    await expect(page).toHaveURL(/\/wizard\/okta\?org_id=org-a$/);
+    await expect(page.getByRole("button", { name: /^SCIM/ })).toHaveCount(0);
+  });
+
+  for (const [failure, response] of Object.entries({
+    unavailable: { status: 503 },
+    incomplete: { json: { realm: "wizard" } },
+    unknownProvider: { json: {
+      realm: "wizard", "auth-server-url": "https://id.example.org", resource: "idp-wizard",
+      organizationProvider: "unknown",
+    } },
+  })) {
+    test(`a mounted wizard stops on ${failure} startup settings despite the development issuer`, async ({ page }) => {
+      await page.route("**/keycloak.json", route => route.fulfill(response));
+      await page.goto("/realms/wizard/wizard/");
+      await expect(page.getByRole("heading", { name: "Wizard failed to start" })).toBeVisible();
+      await expect(page.getByText(/keycloak\.json/i)).toBeVisible();
+    });
+  }
+});
+
 // ── Pure rules ─────────────────────────────────────────────────────────────
 
 test.describe("org access rules", () => {
+  test("native master access uses the management client for the target realm", () => {
+    const roles = ["manage-identity-providers"];
+    expect(realmIdpAccess([{ "master-realm": { roles } }], "master", "master", true)).toBe("granted");
+    expect(realmIdpAccess([{ "realm-management": { roles } }], "master", "master", true)).toBe("denied");
+    expect(realmIdpAccess([{ "acme-realm": { roles } }], "master", "acme", true)).toBe("granted");
+    expect(realmIdpAccess([{ "realm-management": { roles } }], "acme", "acme", true)).toBe("granted");
+  });
+
   test("an org needs only the identity-provider roles", () => {
     const [idpOnly, orgOnly, none] = listOrgOptions({
       a: { name: "Acme", roles: IDP_ROLES },

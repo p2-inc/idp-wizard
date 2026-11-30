@@ -108,10 +108,26 @@ Both apps are built on every `mvn package` and land under `theme/wizard/login/re
 
 ### Dependencies
 
-This extension depends on the following extensions. Install their JARs alongside this one; see each repo for installation instructions.
+The wizard uses Phase Two Organizations by default.
 
 - [keycloak-orgs](https://github.com/p2-inc/keycloak-orgs)
 - [keycloak-scim](https://github.com/p2-inc/keycloak-scim) (not currently used or required)
+
+#### Native Keycloak Organizations (wizard-v2)
+
+Install the wizard JAR on Keycloak 26.8.2, enable Organizations in the target realm, and select the backend at server startup:
+
+```sh
+KC_SPI_REALM_RESTAPI_EXTENSION__WIZARD__ORGANIZATION_PROVIDER=keycloak bin/kc.sh start
+```
+
+The deployment option accepts `phasetwo` (default) or `keycloak`. Native SAML and OIDC setup requires only the wizard JAR and wizard-v2, the default frontend. The setting selects the organization store for the whole server. Provision the target organizations in Keycloak before switching an existing Phase Two deployment. Open `/realms/{realm}/wizard/` to select an organization, or pass its native ID in `?org_id={id}`. Global setup uses the Keycloak realm Admin API.
+
+Keycloak requires the `manage-identity-providers` role and permission to view and manage the selected organization. The picker also needs permission to list organizations. Creating a companion client for an IdP-initiated flow requires native client creation permission. The wizard creates the IdP and associates it with the organization in a single transaction. Keycloak can show the provider after resolving the organization. For automatic email-domain redirection, choose the domain in the organization's identity-provider settings and enable **Redirect when email domain matches**.
+
+The native wizard client uses the target realm by default. At startup and on realm creation the wizard assigns Keycloak's built-in `kc-admin-api` scope to the `idp-wizard` client as a default, including on existing clients. This supplies the Admin API token scope and audience. Keycloak authorizes each operation using the signed-in administrator's permissions. If you override the authentication realm, register the target realm's wizard redirect URI on the authentication realm's `idp-wizard` client. The Phase Two pending-validation flow and organization SCIM configuration use the Phase Two backend.
+
+To run the native Admin API integration test against a local Keycloak with the wizard installed, export `KC_BASE_URL`, `KC_ADMIN_USER` and `KC_ADMIN_PASS` for its master administrator. From `apps/wizard-v2`, run `pnpm exec playwright test --config e2e-native`. The test creates a temporary realm, verifies the organization link and duplicate-alias response, then removes the realm.
 
 > :information_source: How the two wizard versions differ, and how the default is chosen, is documented in [apps/wizard-v2/README.md](apps/wizard-v2/README.md#choosing-between-wizard-v1-and-wizard-v2).
 

@@ -30,6 +30,7 @@ import { resolveValue, resolveTemplate, buildTemplateContext } from "./resolveTe
 import { clearAlias } from "@/lib/alias";
 import { resolveIdpTestLink } from "@/lib/idp-test-link";
 import { fetchWithAuth } from "@/oidc";
+import { getRuntimeConfig } from "@/runtime-config";
 import {
   describeHttpError,
   idpConflictMessage,
@@ -546,6 +547,8 @@ export async function executeAction(
           fallback: httpAction.messages?.error,
           scope,
           requiredRole: requiredRoleFor(httpAction.endpoint, scope),
+          nativeOrgIdpWrite: getRuntimeConfig().nativeOrganizations && !!params.orgId &&
+            (httpAction.endpoint === "createIdp" || httpAction.endpoint === "addMappers"),
           conflictMessage:
             httpAction.endpoint === "createIdp"
               ? idpConflictMessage(scope)

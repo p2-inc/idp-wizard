@@ -19,7 +19,6 @@ import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -38,11 +37,17 @@ public class WizardResourceProvider implements RealmResourceProvider {
   private final KeycloakSession session;
   private final String authRealmOverride;
   private final String version;
+  private final boolean nativeOrganizations;
 
-  public WizardResourceProvider(KeycloakSession session, String authRealmOverride, String version) {
+  public WizardResourceProvider(
+      KeycloakSession session,
+      String authRealmOverride,
+      String version,
+      boolean nativeOrganizations) {
     this.session = session;
     this.authRealmOverride = authRealmOverride;
     this.version = version;
+    this.nativeOrganizations = nativeOrganizations;
   }
 
   @Override
@@ -205,17 +210,16 @@ public class WizardResourceProvider implements RealmResourceProvider {
   public Response keycloakJson() {
     log.trace("keycloak.json");
     setupCors();
-    RealmModel realm = session.getContext().getRealm();
     UriInfo uriInfo = session.getContext().getUri();
-    Map json =
-        ImmutableMap.of(
-            "realm",
-            authRealmOverride,
-            "auth-server-url",
-            getBaseUrl(uriInfo),
-            "resource",
-            "idp-wizard");
-    return Response.ok(json).build();
+    var json =
+        ImmutableMap.<String, String>builder()
+            .put("realm", authRealmOverride)
+            .put("auth-server-url", getBaseUrl(uriInfo))
+            .put("resource", WizardResourceProviderFactory.CONFIG_CLIENT_ID);
+    if (nativeOrganizations && WizardResourceProviderFactory.VERSION_V2.equals(version)) {
+      json.put("organizationProvider", "keycloak");
+    }
+    return Response.ok(json.build()).build();
   }
 
   @GET

@@ -28,8 +28,9 @@ import {
   type Protocol,
   type Provider,
 } from "@/data/providers";
-import { useWizardConfig } from "@/hooks/useWizardConfig";
 import { useProtocolFilter } from "@/hooks/useProtocolFilter";
+import { useWizardConfig } from "@/hooks/useWizardConfig";
+import { getRuntimeConfig } from "@/runtime-config";
 import { useOrgDisplayNames } from "@/hooks/useOrgDisplayNames";
 import { useOrgAccess } from "@/hooks/useOrgAccess";
 import {
@@ -228,7 +229,7 @@ function OrgPicker({
           <DialogHeader>
             <DialogTitle>Select Organization</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-1 py-2">
+          <div className="flex max-h-[65dvh] flex-col gap-1 overflow-y-auto py-2">
             {/* Realm-wide option — uses the Keycloak Admin API */}
             <PickerOption
               title="Global"
@@ -328,14 +329,13 @@ function ProviderSelector() {
   const navigate = useNavigate();
   const { config } = useWizardConfig();
   const { filterProviders } = useProtocolFilter();
-  const { org_id: initialOrgId } = Route.useSearch();
+  const { nativeOrganizations: native } = getRuntimeConfig();
+  const { org_id: orgId = null } = Route.useSearch();
 
-  // Org state — starts from URL param, can be changed via picker
-  const [orgId, setOrgId] = useState<string | null>(initialOrgId ?? null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const { orgs, eligibleOrgs, realmAccess } = useOrgAccess();
-  const orgDisplayNames = useOrgDisplayNames(orgs.length > 0);
+  const { orgs, eligibleOrgs, realmAccess, nativeListFailed } = useOrgAccess(native, true);
+  const orgDisplayNames = useOrgDisplayNames(!native && orgs.length > 0);
 
   // Without realm identity-provider roles, Global (the Keycloak Admin API) can only end in
   // a 403, so it must not be the silent default: the user has to be in an organization.
@@ -395,7 +395,6 @@ function ProviderSelector() {
   };
 
   const handleOrgChange = (id: string | null) => {
-    setOrgId(id);
     navigate({
       to: "/",
       search: id ? { org_id: id } : {},
@@ -411,9 +410,8 @@ function ProviderSelector() {
       )
     : null;
   useEffect(() => {
-    if (autoOrgId) handleOrgChange(autoOrgId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOrgId]);
+    if (autoOrgId) navigate({ to: "/", search: { org_id: autoOrgId }, replace: true });
+  }, [autoOrgId, navigate]);
 
   // The picker is useful when there is an org to switch to, or when the user can't
   // configure Global and should see which orgs exist and what they lack. It waits for
@@ -455,7 +453,12 @@ function ProviderSelector() {
       )}
 
       {globalDenied && eligibleOrgs.length === 0 && (
-        <NoIdpAccessNotice className="w-full max-w-sm" />
+        <NoIdpAccessNotice native={native} className="w-full max-w-sm" />
+      )}
+      {nativeListFailed && (
+        <p role="status" className="text-muted-foreground w-full max-w-sm text-center text-xs">
+          Couldn’t load organizations. Check your organization access or open the wizard using an organization link.
+        </p>
       )}
       {needsOrg && eligibleOrgs.length > 1 && (
         <p className="text-muted-foreground w-full max-w-sm text-center text-xs">

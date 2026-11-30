@@ -53,6 +53,12 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
   /** Server-wide default, from {@code --spi-realm-restapi-extension-wizard-default-version}. */
   private String serverDefaultVersion = DEFAULT_VERSION;
 
+  private boolean nativeOrganizations;
+
+  boolean usesNativeOrganizations() {
+    return nativeOrganizations;
+  }
+
   @Override
   public String getId() {
     return ID;
@@ -66,7 +72,8 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
         Optional.ofNullable(realm.getAttribute(AUTH_REALM_OVERRIDE_CONFIG_KEY))
             .orElse(realm.getName());
     if (!override.equals(realm.getName())) log.debugf("Using override realm %s", override);
-    return new WizardResourceProvider(session, override, resolveVersion(realm));
+    return new WizardResourceProvider(
+        session, override, resolveVersion(realm), nativeOrganizations);
   }
 
   /**
@@ -90,6 +97,12 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
 
   @Override
   public void init(Scope config) {
+    String provider = config.get("organizationProvider", "phasetwo");
+    if (!"phasetwo".equals(provider) && !"keycloak".equals(provider)) {
+      throw new IllegalArgumentException(
+          "wizard organization-provider must be phasetwo or keycloak");
+    }
+    nativeOrganizations = "keycloak".equals(provider);
     String configured = config.get("defaultVersion", DEFAULT_VERSION);
     if (SUPPORTED_VERSIONS.contains(configured)) {
       serverDefaultVersion = configured;
@@ -104,6 +117,10 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
 
   @Override
   public void postInit(KeycloakSessionFactory factory) {
+    if (nativeOrganizations) {
+      new NativeWizardClients(this::createRealmWizardClient).register(factory);
+      return;
+    }
     // KeycloakModelUtils.runJobInTransaction(factory, this::initClients);
     factory.register(
         (ProviderEvent event) -> {
@@ -257,6 +274,19 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
 
   private void setClientScopeDefaults(
       RealmModel realm, KeycloakSession session, ClientModel client) {
+    setRoleScopeDefaults(realm, session, client);
+    setOrganizationRoleMapper(client);
+    setOrganizationIdMapper(client);
+  }
+
+  private ClientModel createRealmWizardClient(RealmModel realm, KeycloakSession session) {
+    ClientModel client =
+        createClientForRealm(realm, session, CONFIG_CLIENT_ID, CONFIG_NAME, CONFIG_DESCRIPTION);
+    setRoleScopeDefaults(realm, session, client);
+    return client;
+  }
+
+  private void setRoleScopeDefaults(RealmModel realm, KeycloakSession session, ClientModel client) {
     client.setFullScopeAllowed(true);
     session
         .clientScopes()
@@ -271,8 +301,6 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
                 log.warn("'roles' client scope already exists. skipping...");
               }
             });
-    setOrganizationRoleMapper(client);
-    setOrganizationIdMapper(client);
   }
 
   private void setAuthFlow(RealmModel realm, ClientModel client, String binding, String flowAlias) {

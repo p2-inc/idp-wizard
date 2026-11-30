@@ -1,18 +1,25 @@
 import { useCallback } from "react";
 import type { Protocol, Provider } from "@/data/providers";
-import { useWizardConfig, type WizardConfig } from "@/hooks/useWizardConfig";
+import { useWizardConfig } from "@/hooks/useWizardConfig";
+import { getRuntimeConfig } from "@/runtime-config";
+
+interface ProtocolFlags {
+  enableLdap: boolean;
+  enableScim: boolean;
+}
 
 /**
  * Whether a protocol is allowed by the realm's wizard config.
  *
- * `ldap` is gated by `_providerConfig.wizard.enableLdap`. Every other protocol is
- * always enabled.
+ * LDAP has a realm flag. The SCIM setup flow currently uses Phase Two's
+ * organization configuration API.
  */
 export function isProtocolEnabled(
   protocol: Protocol,
-  config: Pick<WizardConfig, "enableLdap">,
+  config: ProtocolFlags,
 ): boolean {
   if (protocol === "ldap") return config.enableLdap;
+  if (protocol === "scim") return config.enableScim;
   return true;
 }
 
@@ -22,7 +29,7 @@ export function isProtocolEnabled(
  */
 export function filterProviderProtocols(
   provider: Provider,
-  config: Pick<WizardConfig, "enableLdap">,
+  config: ProtocolFlags,
 ): Provider | null {
   const protocols = provider.protocols.filter((p) =>
     isProtocolEnabled(p, config),
@@ -35,23 +42,21 @@ export function filterProviderProtocols(
 /**
  * Feature-flag-aware protocol filtering for the provider grid, protocol picker and
  * wizard route.
- *
- * Gated protocols count as disabled while the config is still loading, so a realm
- * that turned a protocol off never sees it flash on screen first.
  */
 export function useProtocolFilter() {
   const { config, loading } = useWizardConfig();
   const enableLdap = !loading && config.enableLdap;
+  const enableScim = !getRuntimeConfig().nativeOrganizations;
 
   const isEnabled = useCallback(
-    (protocol: Protocol) => isProtocolEnabled(protocol, { enableLdap }),
-    [enableLdap],
+    (protocol: Protocol) => isProtocolEnabled(protocol, { enableLdap, enableScim }),
+    [enableLdap, enableScim],
   );
 
   const filterProviders = useCallback(
     (list: Provider[]): Provider[] =>
-      list.flatMap((p) => filterProviderProtocols(p, { enableLdap }) ?? []),
-    [enableLdap],
+      list.flatMap((p) => filterProviderProtocols(p, { enableLdap, enableScim }) ?? []),
+    [enableLdap, enableScim],
   );
 
   return { isEnabled, filterProviders, loading };

@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
  * Shown when the user can configure neither Global (no realm identity-provider roles)
  * nor any organization (no org with the identity-provider roles).
  */
-export function NoIdpAccessNotice({ className }: { className?: string }) {
+export function NoIdpAccessNotice({ className, native = false }: { className?: string; native?: boolean }) {
   return (
     <div
       role="alert"
@@ -19,10 +19,15 @@ export function NoIdpAccessNotice({ className }: { className?: string }) {
       <div className="space-y-1">
         <p className="font-medium">You can't configure identity providers</p>
         <p className="text-muted-foreground text-xs leading-relaxed">
-          Your account needs the <code>view-identity-providers</code> and{" "}
-          <code>manage-identity-providers</code> roles in an organization, or
-          the realm-management roles of the same names for realm-wide setup.
-          Ask an administrator to grant them.
+          {native ? (
+            <>Your account needs the <code>manage-identity-providers</code> realm role.
+              Organization setup also requires permission to manage the selected organization.</>
+          ) : (
+            <>Your account needs the <code>view-identity-providers</code> and{" "}
+              <code>manage-identity-providers</code> roles in an organization, or
+              the realm-management roles of the same names for realm-wide setup.
+              Ask an administrator to grant them.</>
+          )}
         </p>
       </div>
     </div>
@@ -33,11 +38,11 @@ export function NoIdpAccessNotice({ className }: { className?: string }) {
  * Route-level gate for a wizard opened without `org_id` by a user who cannot use the
  * realm-wide Admin API — continuing would only fail with 403 on the first API call.
  */
-export function GlobalAccessDeniedGate({ hasOrgs }: { hasOrgs: boolean }) {
+export function GlobalAccessDeniedGate({ hasOrgs, native = false }: { hasOrgs: boolean; native?: boolean }) {
   if (!hasOrgs) {
     return (
       <div className="mx-auto flex max-w-lg flex-col items-center gap-5 py-16">
-        <NoIdpAccessNotice className="w-full" />
+        <NoIdpAccessNotice native={native} className="w-full" />
       </div>
     );
   }

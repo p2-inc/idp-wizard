@@ -1,7 +1,7 @@
 import path from "path";
 import { fileURLToPath } from "url";
 import type { Page } from "@playwright/test";
-import { test, expect } from "./fixtures/test";
+import { test, expect, mockNativeBootstrap } from "./fixtures/test";
 import type { WizardPage } from "./pages/WizardPage";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -61,8 +61,9 @@ const MOCK_LDAP_CONNECTION_OK = { result: "Success" };
 async function goToSamlConfirmation(
   page: import("@playwright/test").Page,
   wizard: import("./pages/WizardPage").WizardPage,
+  url = "/wizard/auth0/saml",
 ) {
-  await page.goto("/wizard/auth0/saml");
+  await page.goto(url);
   await wizard.waitForStep(/Create a SAML Application/i);
   await wizard.clickNext();
   await wizard.waitForStep(/Upload Identity Provider Metadata/i);
@@ -355,6 +356,21 @@ test.describe("SAML IdP creation errors — Auth0", () => {
     await expect(page.getByText(/already/i)).toHaveCount(0);
   });
 
+  for (const denied of ["provider", "mapper"]) {
+    test(`native organization ${denied} 403 names both required permissions`, async ({ page, wizard }) => {
+      await mockNativeBootstrap(page);
+      const providers = "**/wizard/organizations/native-acme/identity-providers";
+      await page.route(providers, (route) =>
+        route.fulfill({ status: denied === "provider" ? 403 : 201, json: {} }));
+      await page.route(`${providers}/*`, (route) => route.fulfill({ json: {} }));
+      await page.route(`${providers}/*/mappers`, (route) =>
+        route.fulfill({ status: 403, json: {} }));
+      await goToSamlConfirmation(page, wizard, "/wizard/auth0/saml?org_id=native-acme");
+      await wizard.confirm(/Create SAML Identity Provider/i);
+      await expect(page.getByText(/manage-identity-providers.*manage the selected organization/i)).toBeVisible();
+    });
+  }
+
   test("5xx falls back to the wizard's error message", async ({
     page,
     wizard,
@@ -531,6 +547,38 @@ test.describe("hideOnLogin and showInAccountConsole follow IdP scope", () => {
     expect(createBody!.hideOnLogin).toBe(false);
     // Realm-wide IdPs keep Keycloak's default (ALWAYS).
     expect(createBody!.config).not.toHaveProperty("showInAccountConsole");
+  });
+
+  test("native organization SAML uses realm metadata import and scoped provider writes", async ({
+    page, wizard,
+  }) => {
+    const orgId = "native-acme";
+    await mockNativeBootstrap(page);
+    // Optional realm settings may be unavailable without changing the API backend.
+    await page.route("**/wizard/config.json", route => route.fulfill({ status: 503 }));
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { __WIZARD_MOCK_ID_TOKEN__: {
+        resource_access: { "realm-management": { roles: ["manage-identity-providers"] } },
+      } });
+    });
+    await page.route("**/identity-provider/import-config", route =>
+      route.fulfill({ json: MOCK_SAML_IMPORT_CONFIG }));
+    const scoped = `**/wizard/organizations/${orgId}/identity-providers`;
+    const operations: string[] = [];
+    await page.route(scoped, route => {
+      expect(route.request().method()).toBe("POST");
+      operations.push("create");
+      return route.fulfill({ status: 201, json: MOCK_IDP_CREATED });
+    });
+    await page.route(`${scoped}/*`, route => route.fulfill({ json: MOCK_IDP_CREATED }));
+    await page.route(`${scoped}/*/mappers`, route => {
+      operations.push("mapper");
+      return route.fulfill({ status: 201, json: MOCK_MAPPER_CREATED });
+    });
+
+    await completeAuth0Saml(page, wizard, `/wizard/auth0/saml?org_id=${orgId}`);
+    expect(operations[0]).toBe("create");
+    await expect.poll(() => operations.includes("mapper")).toBe(true);
   });
 
   test("org-scoped IdP is created with hideOnLogin=true and showInAccountConsole=WHEN_LINKED", async ({

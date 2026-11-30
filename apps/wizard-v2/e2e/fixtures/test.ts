@@ -1,4 +1,4 @@
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
 import { ProviderSelectorPage } from "../pages/ProviderSelectorPage";
 import { WizardPage } from "../pages/WizardPage";
 import { KeycloakLoginPage } from "../pages/KeycloakLoginPage";
@@ -21,6 +21,16 @@ const KC_REALM = "wizard";
 const KC_CLIENT_ID = process.env.VITE_OIDC_CLIENT_ID ?? "wizard-v2-dev";
 const KC_USERNAME = process.env.KC_WIZARD_USER ?? "wizard";
 const KC_PASSWORD = process.env.KC_WIZARD_PASS ?? "password";
+
+/** The same startup document the wizard SPI emits for native organizations. */
+export function mockNativeBootstrap(page: Page) {
+  return page.route("**/keycloak.json", (route) => route.fulfill({ json: {
+    realm: KC_REALM,
+    "auth-server-url": KC_BASE,
+    resource: "idp-wizard",
+    organizationProvider: "keycloak",
+  } }));
+}
 
 /** Fetch a real Keycloak access token for the wizard user via direct grant. */
 async function fetchKcToken(): Promise<string> {

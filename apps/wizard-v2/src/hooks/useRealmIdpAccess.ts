@@ -16,7 +16,7 @@ import {
  * ID token only when a mapper is configured to), so both are checked. `"loading"` until
  * the access token has been read; `"unknown"` when neither token says anything.
  */
-export function useRealmIdpAccess(): RealmIdpAccess {
+export function useRealmIdpAccess(native = false): RealmIdpAccess {
   const oidc = useOidc();
   const idTokenResourceAccess = (
     oidc.decodedIdToken as { resource_access?: ResourceAccess } | undefined
@@ -48,6 +48,7 @@ export function useRealmIdpAccess(): RealmIdpAccess {
             [accessTokenResourceAccess, idTokenResourceAccess],
             authRealm,
             targetRealm,
+            native,
           ),
         );
       }
@@ -56,7 +57,7 @@ export function useRealmIdpAccess(): RealmIdpAccess {
     return () => {
       cancelled = true;
     };
-  }, [idTokenResourceAccess]);
+  }, [idTokenResourceAccess, native]);
 
   return access;
 }

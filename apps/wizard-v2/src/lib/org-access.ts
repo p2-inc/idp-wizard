@@ -25,6 +25,9 @@ export const REQUIRED_REALM_IDP_ROLES = [
   "manage-identity-providers",
 ];
 
+// Keycloak's native manage-identity-providers role also grants IdP view access.
+export const NATIVE_IDP_ROLES = ["manage-identity-providers"];
+
 /** Shape of the Phase Two `organizations` token claim. */
 export type OrgClaims = Record<string, { name?: string; roles?: string[] }>;
 
@@ -68,8 +71,10 @@ export function eligibleOrgIds(orgs: OrgClaims | undefined | null): string[] {
 export function realmManagementClientId(
   authRealm: string,
   targetRealm: string,
+  native = false,
 ): string {
-  return authRealm === "master" && targetRealm && targetRealm !== "master"
+  // Keycloak stores master administrators' native roles on {target}-realm, including master itself.
+  return authRealm === "master" && targetRealm && (native || targetRealm !== "master")
     ? `${targetRealm}-realm`
     : "realm-management";
 }
@@ -84,12 +89,14 @@ export function hasRealmIdpRoles(
   resourceAccessClaims: Array<ResourceAccess | undefined>,
   authRealm: string,
   targetRealm: string,
+  native = false,
 ): boolean {
-  const clientId = realmManagementClientId(authRealm, targetRealm);
+  const clientId = realmManagementClientId(authRealm, targetRealm, native);
+  const requiredRoles = native ? NATIVE_IDP_ROLES : REQUIRED_REALM_IDP_ROLES;
   const roles = new Set(
     resourceAccessClaims.flatMap((ra) => ra?.[clientId]?.roles ?? []),
   );
-  return REQUIRED_REALM_IDP_ROLES.every((r) => roles.has(r));
+  return requiredRoles.every((r) => roles.has(r));
 }
 
 /**
@@ -111,9 +118,10 @@ export function realmIdpAccess(
   resourceAccessClaims: Array<ResourceAccess | undefined>,
   authRealm: string,
   targetRealm: string,
+  native = false,
 ): Exclude<RealmIdpAccess, "loading"> {
   if (resourceAccessClaims.every((ra) => ra === undefined)) return "unknown";
-  return hasRealmIdpRoles(resourceAccessClaims, authRealm, targetRealm)
+  return hasRealmIdpRoles(resourceAccessClaims, authRealm, targetRealm, native)
     ? "granted"
     : "denied";
 }
