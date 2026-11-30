@@ -32,7 +32,8 @@ import { useProtocolFilter } from "@/hooks/useProtocolFilter";
 import { useWizardConfig } from "@/hooks/useWizardConfig";
 import { getRuntimeConfig } from "@/runtime-config";
 import { useOrgDisplayNames } from "@/hooks/useOrgDisplayNames";
-import { useOrgAccess } from "@/hooks/useOrgAccess";
+import { useOrgAccess, type OrgAccess } from "@/hooks/useOrgAccess";
+import { getSetupSession } from "@/lib/setup-link";
 import {
   defaultOrgId,
   isEligible,
@@ -40,6 +41,8 @@ import {
   type RealmIdpAccess,
 } from "@/lib/org-access";
 import { NoIdpAccessNotice } from "@/components/org-access";
+import { CreateSetupLink } from "@/components/create-setup-link";
+import { NativeAccessError, NativeDirectSetupGate } from "@/components/native-direct-setup-gate";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -47,7 +50,7 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute("/_authenticated/")({
   validateSearch: searchSchema,
-  component: ProviderSelector,
+  component: ProviderSelectorPage,
 });
 
 // ---------------------------------------------------------------------------
@@ -312,8 +315,9 @@ function InstructionsDialog() {
             </li>
           </ol>
           <p>
-            You'll need admin access to both your identity provider and this
-            Keycloak realm to complete the setup.
+            {getSetupSession()
+              ? "You'll need access to configure SSO at your identity provider."
+              : "You'll need admin access to both your identity provider and this Keycloak realm to complete the setup."}
           </p>
         </div>
       </DialogContent>
@@ -324,7 +328,23 @@ function InstructionsDialog() {
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
-function ProviderSelector() {
+function ProviderSelectorPage() {
+  const setup = getSetupSession();
+  if (!setup) return <SignedInProviderSelector />;
+  const org = { id: setup.organizationId, name: setup.organizationName, missingRoles: [] };
+  return <ProviderSelector orgs={[org]} eligibleOrgs={[org]} realmAccess="denied" nativeListFailed={false} />;
+}
+
+function SignedInProviderSelector() {
+  const native = getRuntimeConfig().nativeOrganizations;
+  const access = useOrgAccess(native, true);
+  if (native && access.realmAccess === "loading") return null;
+  if (native && access.realmAccess !== "granted") return <NativeAccessError unavailable={access.realmAccess === "unavailable"} />;
+  return <ProviderSelector {...access} />;
+}
+
+function ProviderSelector({ orgs, eligibleOrgs, realmAccess, nativeListFailed }: OrgAccess) {
+  const setup = getSetupSession();
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const { config } = useWizardConfig();
@@ -334,7 +354,6 @@ function ProviderSelector() {
 
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const { orgs, eligibleOrgs, realmAccess, nativeListFailed } = useOrgAccess(native, true);
   const orgDisplayNames = useOrgDisplayNames(!native && orgs.length > 0);
 
   // Without realm identity-provider roles, Global (the Keycloak Admin API) can only end in
@@ -417,6 +436,7 @@ function ProviderSelector() {
   // configure Global and should see which orgs exist and what they lack. It waits for
   // realm access so "Global" never flashes up first.
   const showPicker =
+    !setup &&
     realmAccess !== "loading" &&
     (eligibleOrgs.length > 0 || (globalDenied && orgs.length > 0));
 
@@ -451,13 +471,17 @@ function ProviderSelector() {
           onChange={handleOrgChange}
         />
       )}
+      {native && showPicker && realmAccess === "granted" && (
+        <CreateSetupLink key={orgId} organization={orgs.find(org => org.id === orgId)} />
+      )}
+      {setup && <p className="font-medium">Set up SSO for {setup.organizationName}</p>}
 
       {globalDenied && eligibleOrgs.length === 0 && (
-        <NoIdpAccessNotice native={native} className="w-full max-w-sm" />
+        <NoIdpAccessNotice className="w-full max-w-sm" />
       )}
       {nativeListFailed && (
         <p role="status" className="text-muted-foreground w-full max-w-sm text-center text-xs">
-          Couldn’t load organizations. Check your organization access or open the wizard using an organization link.
+          Could not load organizations. Reload to try again.
         </p>
       )}
       {needsOrg && eligibleOrgs.length > 1 && (
@@ -467,6 +491,7 @@ function ProviderSelector() {
       )}
 
       {/* Provider search card */}
+      <NativeDirectSetupGate orgId={orgId} hideUnavailable>
       <div className="bg-card border-border w-full max-w-sm overflow-hidden rounded-xl border shadow-md">
         <div className="border-border border-b p-3">
           <div className="relative">
@@ -547,6 +572,7 @@ function ProviderSelector() {
       <div className="flex w-full max-w-sm justify-center">
         <InstructionsDialog />
       </div>
+      </NativeDirectSetupGate>
     </div>
   );
 }

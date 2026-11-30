@@ -1,5 +1,6 @@
 import { oidcSpa } from "oidc-spa/react-spa";
 import type { RuntimeConfig } from "./runtime-config";
+import { fetchForSetup, getSetupSession } from "./lib/setup-link";
 
 export const {
   bootstrapOidc,
@@ -50,6 +51,8 @@ export function initOidc(config: RuntimeConfig): Promise<void> {
  * Use this for all Keycloak API calls.
  */
 export const fetchWithAuth: typeof fetch = async (input, init) => {
+  const setup = getSetupSession();
+  if (setup) return fetchForSetup(setup, input, init);
   const oidc = await getOidc();
 
   if (oidc.isUserLoggedIn) {

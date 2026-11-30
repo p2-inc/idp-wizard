@@ -37,7 +37,7 @@ export interface RuntimeConfig {
   serverUrl: string;
   /** Realm we authenticate against. May differ from `targetRealm`. */
   authRealm: string;
-  /** Realm being configured — the one whose IdPs the wizard creates. */
+  /** Target realm path segment. In native mode this is URL-encoded. */
   targetRealm: string;
   /** OIDC client id. */
   clientId: string;
@@ -156,15 +156,17 @@ async function resolveRuntimeConfig(): Promise<RuntimeConfig> {
   }
 
   const serverUrl = stripTrailingSlash(kc["auth-server-url"]);
+  const nativeOrganizations = kc.organizationProvider === "keycloak";
+  const authRealmPath = nativeOrganizations ? encodeURIComponent(kc.realm) : kc.realm;
   return {
-    nativeOrganizations: kc.organizationProvider === "keycloak",
+    nativeOrganizations,
     serverUrl,
     authRealm: kc.realm,
     // The realm in our own URL is the one being configured; it differs from the auth
     // realm whenever `_providerConfig.wizard.auth-realm-override` is set.
-    targetRealm: realmFromPath(basepath) || kc.realm,
+    targetRealm: realmFromPath(basepath) || authRealmPath,
     clientId: kc.resource,
-    issuerUri: `${serverUrl}/realms/${kc.realm}`,
+    issuerUri: `${serverUrl}/realms/${authRealmPath}`,
     basepath,
   };
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { decodeJwt } from "oidc-spa/decode-jwt";
 import { getOidc, useOidc } from "@/oidc";
 import { getRuntimeConfig } from "@/runtime-config";
+import { checkNativeRealmAccess } from "@/api/native-organizations";
 import {
   realmIdpAccess,
   type RealmIdpAccess,
@@ -25,11 +26,11 @@ export function useRealmIdpAccess(native = false): RealmIdpAccess {
   const [access, setAccess] = useState<RealmIdpAccess>("loading");
 
   useEffect(() => {
-    let cancelled = false;
+    const abort = new AbortController();
     const { authRealm, targetRealm } = getRuntimeConfig();
 
     (async () => {
-      // undefined = the access token couldn't be read; {} = read, but no client roles.
+      // Native tokens can omit client-role claims; Keycloak's API still enforces the roles.
       let accessTokenResourceAccess: ResourceAccess | undefined;
       try {
         const loggedIn = await getOidc();
@@ -37,25 +38,25 @@ export function useRealmIdpAccess(native = false): RealmIdpAccess {
           accessTokenResourceAccess =
             decodeJwt<{ resource_access?: ResourceAccess }>(
               await loggedIn.getAccessToken(),
-            ).resource_access ?? {};
+            ).resource_access ?? (native ? undefined : {});
         }
       } catch {
         // Opaque or undecodable token (e.g. the mock adapter) — rely on the ID token.
       }
-      if (!cancelled) {
-        setAccess(
-          realmIdpAccess(
-            [accessTokenResourceAccess, idTokenResourceAccess],
-            authRealm,
-            targetRealm,
-            native,
-          ),
-        );
+      const realmName = native ? decodeURIComponent(targetRealm) : targetRealm;
+      let result: RealmIdpAccess = realmIdpAccess([accessTokenResourceAccess, idTokenResourceAccess], authRealm, realmName, native);
+      if (native && result === "unknown") {
+        try {
+          result = await checkNativeRealmAccess(realmName, abort.signal) ? "granted" : "denied";
+        } catch {
+          result = "unavailable";
+        }
       }
+      if (!abort.signal.aborted) setAccess(result);
     })();
 
     return () => {
-      cancelled = true;
+      abort.abort();
     };
   }, [idTokenResourceAccess, native]);
 

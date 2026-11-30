@@ -30,6 +30,7 @@ import { resolveValue, resolveTemplate, buildTemplateContext } from "./resolveTe
 import { clearAlias } from "@/lib/alias";
 import { resolveIdpTestLink } from "@/lib/idp-test-link";
 import { fetchWithAuth } from "@/oidc";
+import { getSetupSession } from "@/lib/setup-link";
 import { getRuntimeConfig } from "@/runtime-config";
 import {
   describeHttpError,
@@ -546,6 +547,7 @@ export async function executeAction(
           data: result.data,
           fallback: httpAction.messages?.error,
           scope,
+          setupLink: !!getSetupSession(),
           requiredRole: requiredRoleFor(httpAction.endpoint, scope),
           nativeOrgIdpWrite: getRuntimeConfig().nativeOrganizations && !!params.orgId &&
             (httpAction.endpoint === "createIdp" || httpAction.endpoint === "addMappers"),
@@ -588,6 +590,7 @@ export async function executeAction(
       }
 
       // Dispatch listed reducer actions
+      let setupSuccess: ReducerAction | undefined;
       if (dispatchList) {
         for (const d of dispatchList) {
           if (typeof d === "string") {
@@ -598,6 +601,11 @@ export async function executeAction(
               reducerAction.type === "SUBMIT_SUCCESS" &&
               httpAction.endpoint === "createIdp"
             ) {
+              // A setup connection is complete only after its mappers have been saved.
+              if (getSetupSession()) {
+                setupSuccess = reducerAction;
+                continue;
+              }
               const idpTestLink = await resolveIdpTestLink({
                 getIdpUrl: params.api.endpoints.getIdp(currentState.alias),
                 testLoginUrl: () => params.api.testLoginUrl(currentState.alias),
@@ -630,6 +638,7 @@ export async function executeAction(
           if (!chainResult.ok) return chainResult;
         }
       }
+      if (setupSuccess) localDispatch(setupSuccess);
     }
 
     const successMsg = httpAction.messages?.success;

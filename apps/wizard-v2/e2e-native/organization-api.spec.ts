@@ -4,7 +4,7 @@ import { expect, test, type APIRequestContext } from "@playwright/test";
 const base = process.env.KC_BASE_URL ?? "http://localhost:8080";
 
 async function signIn(request: APIRequestContext, realm: string, username: string, password: string) {
-  const login = await request.post(`${base}/realms/${realm}/protocol/openid-connect/token`, {
+  const login = await request.post(`${base}/realms/${encodeURIComponent(realm)}/protocol/openid-connect/token`, {
     form: { grant_type: "password", client_id: "admin-cli", username, password },
   });
   await expect(login).toBeOK();
@@ -14,15 +14,164 @@ async function signIn(request: APIRequestContext, realm: string, username: strin
 async function createRealm(request: APIRequestContext, settings: Record<string, unknown> = {}) {
   const headers = await signIn(request, "master",
     process.env.KC_ADMIN_USER ?? "admin", process.env.KC_ADMIN_PASS ?? "admin");
-  const realm = `wizard-test-${randomUUID()}`;
+  const realm = typeof settings.realm === "string" ? settings.realm : `wizard-test-${randomUUID()}`;
   const realms = `${base}/admin/realms`;
   const createdRealm = await request.post(realms, {
     headers,
     data: { realm, enabled: true, organizationsEnabled: true, ...settings },
   });
   expect(createdRealm.status()).toBe(201);
-  return { api: `${realms}/${realm}`, realm, headers };
+  return { api: `${realms}/${encodeURIComponent(realm)}`, realm, headers };
 }
+
+test("an IdP manager can issue a one-connection invitation for a native organization", async ({ request }) => {
+  const atlas = { id: randomUUID(), alias: "atlas", name: "Atlas Manufacturing" };
+  const meridian = { id: randomUUID(), alias: "meridian", name: "Meridian Systems" };
+  const password = randomUUID();
+  const { api, realm, headers } = await createRealm(request, {
+    realm: `Atlas Café ${randomUUID()}`,
+    adminEventsEnabled: true,
+    organizations: [atlas, meridian],
+    users: Object.entries({
+      issuer: ["manage-identity-providers", "view-organizations"],
+      "idp-manager": ["manage-identity-providers"],
+      "org-reader": ["view-organizations"],
+    }).map(([username, roles]) => ({
+      username, enabled: true, firstName: "Avery", lastName: "Chen", email: `${username}@example.test`,
+      credentials: [{ type: "password", value: password }],
+      clientRoles: { "realm-management": roles },
+    })),
+  });
+  try {
+    const realmUrl = `${base}/realms/${encodeURIComponent(realm)}`;
+    const discovery = await request.get(`${realmUrl}/.well-known/openid-configuration`);
+    const { issuer: issuerUrl } = await discovery.json();
+    const login = await request.get(`${realmUrl}/protocol/openid-connect/auth`, { params: {
+      client_id: "idp-wizard", response_type: "code", scope: "openid",
+      redirect_uri: new URL(issuerUrl + "/wizard/start/setup").href,
+    } });
+    expect(login.status()).toBe(200);
+    const issuer = await signIn(request, realm, "issuer", password);
+    const issueUrl = `${api}/wizard/organizations/${atlas.id}/setup-links`;
+    const setup = `${realmUrl}/wizard/setup`;
+    const permissions = `${api}/wizard/permissions`;
+    expect((await request.get(permissions, { headers: issuer })).status()).toBe(204);
+    for (const username of ["idp-manager", "org-reader"]) {
+      const restricted = await signIn(request, realm, username, password);
+      expect((await request.get(permissions, { headers: restricted })).status()).toBe(
+        username === "idp-manager" ? 204 : 403);
+      expect((await request.post(issueUrl, { headers: restricted })).status()).toBe(403);
+    }
+    expect((await request.get(`${api}/organizations/${atlas.id}`, { headers: issuer })).status()).toBe(200);
+    expect((await request.post(issueUrl, { headers })).status()).toBe(201);
+    const other = await createRealm(request);
+    try {
+      const otherUrl = `${other.api}/wizard/organizations/${atlas.id}/setup-links`;
+      expect((await request.post(otherUrl, { headers: issuer })).status()).toBe(403);
+      expect((await request.post(otherUrl, { headers })).status()).toBe(404);
+    } finally {
+      expect((await request.delete(other.api, { headers })).status()).toBe(204);
+    }
+
+    async function redeem() {
+      const issued = await request.post(issueUrl, { headers: issuer });
+      expect(issued.status()).toBe(201);
+      const { url, expiresAt } = await issued.json();
+      expect(expiresAt).toBeGreaterThan(Date.now() / 1000);
+      const ticket = new URLSearchParams(new URL(url).hash.slice(1)).get("setup");
+      expect(Boolean(ticket)).toBe(true);
+      const exchange = () => request.post(`${setup}/exchange`, { data: { ticket } });
+      const result = await exchange();
+      expect(result.status()).toBe(200);
+      expect((await exchange()).status()).toBe(401);
+      const session = await result.json();
+      expect(session.organizationId).toBe(atlas.id);
+      expect(session.organizationName).toBe(atlas.name);
+      expect(Boolean(session.alias && session.sessionToken)).toBe(true);
+      return { alias: session.alias as string, headers: { "X-Wizard-Session": String(session.sessionToken) } };
+    }
+
+    const link = await redeem();
+    const another = await redeem();
+    expect(another.alias).not.toBe(link.alias);
+    const providers = `${setup}/identity-providers`;
+    const directory = "https://directory.atlas.example";
+    const urlImport = await request.post(`${providers}/import-config`, {
+      headers: link.headers, data: { providerId: "oidc", fromUrl: directory },
+    });
+    expect(urlImport.status()).toBe(400);
+    const data = { alias: link.alias, providerId: "oidc", displayName: "Atlas Workforce",
+      config: { clientId: "workforce", clientSecret: randomUUID(), issuer: directory,
+        authorizationUrl: directory + "/authorize", tokenUrl: directory + "/token", jwksUrl: directory + "/keys" } };
+    expect((await request.post(providers, { data })).status()).toBe(401);
+    expect((await request.post(providers, { headers: link.headers, data: {
+      ...data, config: { ...data.config, clientAuthMethod: "private_key_jwt",
+        clientSecret: "-----BEGIN PRIVATE KEY-----\ntest-only\n-----END PRIVATE KEY-----" },
+    } })).status()).toBe(400);
+    expect((await request.post(providers, { headers: link.headers, data })).status()).toBe(201);
+    expect((await request.post(providers, { headers: link.headers, data })).status()).toBe(204);
+    expect((await request.post(providers, { headers: link.headers, data: {
+      ...data, config: { ...data.config, clientSecret: randomUUID() },
+    } })).status()).toBe(409);
+    const read = await request.get(`${providers}/${link.alias}`, { headers: link.headers });
+    expect(read.status()).toBe(200);
+    const brief = await read.json();
+    expect(brief.alias).toBe(link.alias);
+    expect(brief.config?.clientSecret).toBeUndefined();
+    expect((await request.get(`${providers}/${link.alias}`, { headers: another.headers })).status()).toBe(404);
+    const mapper = { name: "First name", identityProviderAlias: link.alias,
+      identityProviderMapper: "oidc-user-attribute-idp-mapper", config: { claim: "given_name", "user.attribute": "firstName" } };
+    const mappers = `${providers}/${link.alias}/mappers`;
+    expect((await request.post(mappers, { data: mapper, headers: another.headers })).status()).toBe(404);
+    expect((await request.post(mappers, { data: mapper, headers: link.headers })).status()).toBe(201);
+    expect((await request.post(mappers, { data: mapper, headers: link.headers })).status()).toBe(204);
+    expect((await request.post(mappers, { data: { ...mapper, config: {
+      ...mapper.config, claim: "preferred_username",
+    } }, headers: link.headers })).status()).toBe(409);
+    expect((await request.get(`${api}/identity-provider/instances`, { headers: link.headers })).status()).toBe(401);
+
+    for (const org of [atlas, meridian]) {
+      const list = await request.get(`${api}/organizations/${org.id}/identity-providers`, { headers });
+      expect(list.status()).toBe(200);
+      expect((await list.json()).map((idp: { alias: string }) => idp.alias)).toEqual(org === atlas ? [link.alias] : []);
+    }
+    const audit = await request.get(`${api}/admin-events`, { headers });
+    await expect(audit).toBeOK();
+    const events: { details?: { setupConnectionId?: string }; resourceType: string; authDetails: { userId?: string } }[] = await audit.json();
+    const matching = events.filter(event => event.details?.setupConnectionId === link.alias.slice(4));
+    expect(matching.find(event => event.resourceType === "WIZARD_SETUP_LINK")?.authDetails.userId).toBeTruthy();
+    for (const type of ["IDENTITY_PROVIDER", "IDENTITY_PROVIDER_MAPPER"]) {
+      const writes = matching.filter(event => event.resourceType === type);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].authDetails.userId).toBeFalsy();
+    }
+    expect((await request.delete(`${api}/identity-provider/instances/${link.alias}`, { headers })).status()).toBe(204);
+    expect((await request.post(providers, { headers: link.headers, data })).status()).toBe(409);
+
+    // Changing the realm flow prevents new invitations and writes from an existing session.
+    const flow = "Atlas first broker login";
+    expect((await request.post(`${api}/authentication/flows/first%20broker%20login/copy`, {
+      headers, data: { newName: flow },
+    })).status()).toBe(201);
+    expect((await request.put(api, { headers, data: { firstBrokerLoginFlow: flow } })).status()).toBe(204);
+    const unavailable = await request.post(issueUrl, { headers: issuer });
+    expect(unavailable.status()).toBe(409);
+    expect(await unavailable.json()).toEqual({ errorMessage: "Delegated setup requires the built-in first broker login flow." });
+    expect((await request.post(providers, { headers: another.headers, data: {
+      ...data, alias: another.alias,
+    } })).status()).toBe(409);
+
+    expect((await request.put(`${api}/organizations/${atlas.id}`, {
+      headers, data: { ...atlas, enabled: false },
+    })).status()).toBe(204);
+    expect((await request.post(providers, { headers: another.headers, data: {
+      ...data, alias: another.alias,
+    } })).status()).toBe(404);
+    expect((await request.post(issueUrl, { headers: issuer })).status()).toBe(404);
+  } finally {
+    expect((await request.delete(api, { headers })).status()).toBe(204);
+  }
+});
 
 test("links a native organization IdP and rejects a duplicate alias", async ({ request }) => {
   const descriptor = await request.get(`${base}/realms/master/wizard/keycloak.json`);
@@ -102,6 +251,14 @@ test("wizard writes require organization and IdP permissions, including for mapp
 
     const manager = await signIn(request, realm, "atlas-admin", password);
     const reader = await signIn(request, realm, "atlas-reader", password);
+    async function canConfigure(caller: typeof headers, orgId: string) {
+      const result = await request.get(`${api}/wizard/organizations/${orgId}/permissions`, { headers: caller });
+      await expect(result).toBeOK();
+      return (await result.json()).manageIdentityProviders;
+    }
+    expect(await canConfigure(manager, atlas.id)).toBe(true);
+    expect(await canConfigure(manager, meridian.id)).toBe(false);
+    expect(await canConfigure(reader, atlas.id)).toBe(false);
     const addMapper = (caller: typeof headers, orgId: string, alias: string) =>
       request.post(`${providers(orgId)}/${alias}/mappers`, { headers: caller, data: {
         name: "Department", identityProviderAlias: alias, identityProviderMapper: "oidc-user-attribute-idp-mapper",

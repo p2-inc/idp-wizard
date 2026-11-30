@@ -39,6 +39,10 @@ public class WizardResourceProvider implements RealmResourceProvider {
   private final String version;
   private final boolean nativeOrganizations;
 
+  public WizardResourceProvider(KeycloakSession session, String authRealmOverride, String version) {
+    this(session, authRealmOverride, version, false);
+  }
+
   public WizardResourceProvider(
       KeycloakSession session,
       String authRealmOverride,
@@ -53,6 +57,13 @@ public class WizardResourceProvider implements RealmResourceProvider {
   @Override
   public Object getResource() {
     return this;
+  }
+
+  @Path("setup")
+  public NativeSetupLinks setupLinks() {
+    if (!nativeOrganizations || !WizardResourceProviderFactory.VERSION_V2.equals(version))
+      throw new jakarta.ws.rs.NotFoundException();
+    return new NativeSetupLinks(session);
   }
 
   private void setupCors() {

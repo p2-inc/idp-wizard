@@ -26,7 +26,7 @@ test.describe("native organization mode", () => {
     await mockNativeBootstrap(page);
   });
 
-  test("offers native organizations from every page and ignores Phase Two claims", async ({
+  test("offers native organizations from every page and ignores Phase Two claims", { tag: "@mock-oidc" }, async ({
     page, providerSelector,
   }) => {
     await signInAs(page, {
@@ -63,17 +63,29 @@ test.describe("native organization mode", () => {
     expect(phaseTwoRequests).toEqual([]);
   });
 
-  test("a Phase Two organization role alone cannot open a native organization setup link", async ({ page }) => {
+  test("the native home shows only a denial to an account without admin access", { tag: "@mock-oidc" }, async ({ page }) => {
+    await signInAs(page, NO_REALM_ROLES);
+    await page.goto("/");
+    const notice = page.getByRole("alert");
+    await expect(notice).toHaveText("Access denied.");
+    await expect(page.getByPlaceholder("Search providers...")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Create SSO setup link" })).toHaveCount(0);
+  });
+
+  test("a Phase Two organization role alone cannot open a native direct setup guide", { tag: "@mock-oidc" }, async ({ page }) => {
     await signInAs(page, {
       ...NO_REALM_ROLES,
       organizations: { "org-a": { name: "Acme", roles: IDP_ROLES } },
     });
     await page.goto("/wizard/openid/oidc?org_id=org-a");
-    await expect(page.getByRole("alert")).toContainText("manage-identity-providers");
-    await expect(page.getByRole("alert")).toContainText("realm role");
+    await expect(page.getByRole("alert")).toHaveText("Access denied.");
+    await page.goto("/wizard/openid?org_id=org-a");
+    await expect(page.getByRole("alert")).toHaveText("Access denied.");
+    await expect(page.getByRole("banner")).toHaveCount(0);
+    await expect(page.getByText("Choose a protocol to configure.")).toHaveCount(0);
   });
 
-  test("a native SCIM deep link returns to setup choices for the same organization", async ({ page }) => {
+  test("a native SCIM deep link returns to setup choices for the same organization", { tag: "@mock-oidc" }, async ({ page }) => {
     await signInAs(page, REALM_ADMIN);
     await page.goto("/wizard/okta/scim?org_id=org-a");
     await expect(page).toHaveURL(/\/wizard\/okta\?org_id=org-a$/);

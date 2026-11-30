@@ -106,8 +106,9 @@ export function hasRealmIdpRoles(
  * - `"unknown"` — no token told us (e.g. an opaque access token and no
  *   `resource_access` in the ID token); callers must not restrict anything on this basis.
  * - `"loading"` — the access token has not been read yet.
+ * - `"unavailable"` — the native server could not verify access.
  */
-export type RealmIdpAccess = "loading" | "granted" | "denied" | "unknown";
+export type RealmIdpAccess = "loading" | "granted" | "denied" | "unknown" | "unavailable";
 
 /**
  * Realm IdP access from the `resource_access` claims of the available tokens. Pass `{}`
@@ -119,7 +120,7 @@ export function realmIdpAccess(
   authRealm: string,
   targetRealm: string,
   native = false,
-): Exclude<RealmIdpAccess, "loading"> {
+): Exclude<RealmIdpAccess, "loading" | "unavailable"> {
   if (resourceAccessClaims.every((ra) => ra === undefined)) return "unknown";
   return hasRealmIdpRoles(resourceAccessClaims, authRealm, targetRealm, native)
     ? "granted"

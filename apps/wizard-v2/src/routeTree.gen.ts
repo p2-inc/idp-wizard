@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated.index'
 import { Route as AuthenticatedStyleGuideRouteImport } from './routes/_authenticated.style-guide'
+import { Route as StartSetupRouteImport } from './routes/start.setup'
 import { Route as AuthenticatedWizardProviderIdRouteImport } from './routes/_authenticated.wizard.$providerId'
 import { Route as AuthenticatedWizardProviderIdIndexRouteImport } from './routes/_authenticated.wizard.$providerId.index'
 import { Route as AuthenticatedWizardProviderIdProtocolRouteImport } from './routes/_authenticated.wizard.$providerId.$protocol'
@@ -29,6 +30,11 @@ const AuthenticatedStyleGuideRoute = AuthenticatedStyleGuideRouteImport.update({
   id: '/style-guide',
   path: '/style-guide',
   getParentRoute: () => AuthenticatedRoute,
+} as any)
+const StartSetupRoute = StartSetupRouteImport.update({
+  id: '/start/setup',
+  path: '/start/setup',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedWizardProviderIdRoute =
   AuthenticatedWizardProviderIdRouteImport.update({
@@ -52,12 +58,14 @@ const AuthenticatedWizardProviderIdProtocolRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/style-guide': typeof AuthenticatedStyleGuideRoute
+  '/start/setup': typeof StartSetupRoute
   '/wizard/$providerId': typeof AuthenticatedWizardProviderIdRouteWithChildren
   '/wizard/$providerId/$protocol': typeof AuthenticatedWizardProviderIdProtocolRoute
   '/wizard/$providerId/': typeof AuthenticatedWizardProviderIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/style-guide': typeof AuthenticatedStyleGuideRoute
+  '/start/setup': typeof StartSetupRoute
   '/': typeof AuthenticatedIndexRoute
   '/wizard/$providerId/$protocol': typeof AuthenticatedWizardProviderIdProtocolRoute
   '/wizard/$providerId': typeof AuthenticatedWizardProviderIdIndexRoute
@@ -66,6 +74,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/_authenticated/style-guide': typeof AuthenticatedStyleGuideRoute
+  '/start/setup': typeof StartSetupRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/wizard/$providerId': typeof AuthenticatedWizardProviderIdRouteWithChildren
   '/_authenticated/wizard/$providerId/$protocol': typeof AuthenticatedWizardProviderIdProtocolRoute
@@ -76,12 +85,14 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/style-guide'
+    | '/start/setup'
     | '/wizard/$providerId'
     | '/wizard/$providerId/$protocol'
     | '/wizard/$providerId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/style-guide'
+    | '/start/setup'
     | '/'
     | '/wizard/$providerId/$protocol'
     | '/wizard/$providerId'
@@ -89,6 +100,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authenticated'
     | '/_authenticated/style-guide'
+    | '/start/setup'
     | '/_authenticated/'
     | '/_authenticated/wizard/$providerId'
     | '/_authenticated/wizard/$providerId/$protocol'
@@ -97,6 +109,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
+  StartSetupRoute: typeof StartSetupRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -121,6 +134,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/style-guide'
       preLoaderRoute: typeof AuthenticatedStyleGuideRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/start/setup': {
+      id: '/start/setup'
+      path: '/start/setup'
+      fullPath: '/start/setup'
+      preLoaderRoute: typeof StartSetupRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/wizard/$providerId': {
       id: '/_authenticated/wizard/$providerId'
@@ -183,6 +203,7 @@ const AuthenticatedRouteWithChildren = AuthenticatedRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
+  StartSetupRoute: StartSetupRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

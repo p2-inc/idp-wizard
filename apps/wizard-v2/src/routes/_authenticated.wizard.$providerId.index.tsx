@@ -51,7 +51,7 @@ function ProtocolPicker() {
   const provider = allProviders.find((p) => p.id === providerId)!;
   const logo = useProviderLogo(provider.logo);
   const { isEnabled, loading } = useProtocolFilter();
-  const protocols = provider.protocols.filter(isEnabled);
+  const protocols = provider.protocols.filter(protocol => isEnabled(providerId, protocol));
 
   // Every protocol this provider offers is disabled for the realm (e.g. the
   // generic LDAP provider with enableLdap=false) — nothing to pick.

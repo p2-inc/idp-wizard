@@ -30,10 +30,10 @@ export function useOrgAccess(native: boolean, loadNativeList = false): OrgAccess
   const claimedOrgs = useMemo(() => listOrgOptions(orgClaims), [orgClaims]);
   const realmAccess = useRealmIdpAccess(native);
   const nativeList = useNativeOrganizations(
-    native && loadNativeList && (realmAccess === "granted" || realmAccess === "unknown"),
+    native && loadNativeList && realmAccess === "granted",
   );
   const orgs = native ? nativeList.orgs : claimedOrgs;
   const eligibleOrgs = useMemo(() => orgs.filter(isEligible), [orgs]);
 
-  return { orgs, eligibleOrgs, realmAccess, nativeListFailed: native && nativeList.failed };
+  return { orgs, eligibleOrgs, realmAccess, nativeListFailed: native && nativeList.failed && !nativeList.denied };
 }

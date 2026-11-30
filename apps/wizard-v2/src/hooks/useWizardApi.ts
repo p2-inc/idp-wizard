@@ -3,6 +3,7 @@ import { useWizardConfig } from "./useWizardConfig";
 import { getRuntimeConfig } from "@/runtime-config";
 import { buildTestLoginUrl, stripOidcParams } from "@/lib/idp-test-link";
 import { nativeOrganizationEndpoints } from "@/api/native-organizations";
+import { getSetupSession, setupEndpoints } from "@/lib/setup-link";
 import { createOrgsClient, createAdminClient, type OrgsClient, type AdminClient } from "@/api/clients";
 import type { WizardContextValue } from "@/context/WizardContext";
 
@@ -98,6 +99,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
               getOrgConfig: "",
               setOrgScim: "",
               ...(nativeOrganizations && orgId && nativeOrganizationEndpoints(adminBase, realm, orgId)),
+              ...(getSetupSession() && setupEndpoints()),
             },
     };
 

@@ -23,7 +23,10 @@ const KC_USERNAME = process.env.KC_WIZARD_USER ?? "wizard";
 const KC_PASSWORD = process.env.KC_WIZARD_PASS ?? "password";
 
 /** The same startup document the wizard SPI emits for native organizations. */
-export function mockNativeBootstrap(page: Page) {
+export async function mockNativeBootstrap(page: Page) {
+  await page.route("**/wizard/permissions", route => route.fulfill({ status: 204 }));
+  await page.route("**/wizard/organizations/*/permissions", route =>
+    route.fulfill({ json: { manageIdentityProviders: true } }));
   return page.route("**/keycloak.json", (route) => route.fulfill({ json: {
     realm: KC_REALM,
     "auth-server-url": KC_BASE,

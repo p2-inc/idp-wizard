@@ -1,5 +1,7 @@
 package io.phasetwo.wizard;
 
+import jakarta.ws.rs.core.UriBuilder;
+import java.util.HashSet;
 import java.util.function.BiFunction;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.ClientScopeModel;
@@ -65,11 +67,26 @@ final class NativeWizardClients {
             .clients()
             .getClientByClientId(realm, WizardResourceProviderFactory.CONFIG_CLIENT_ID);
     if (client == null) client = createRealmWizardClient.apply(realm, session);
+    normalizeWizardPaths(realm, client);
 
     // Promote a previously optional scope so existing wizard sign-in links request an admin token.
     ClientScopeModel optional =
         client.getClientScopes(false).get(Constants.KEYCLOAK_ADMIN_API_SCOPE);
     if (optional != null) client.removeClientScope(optional);
     new RealmManager(session).setupAdminApiClientScope(realm, client);
+  }
+
+  private void normalizeWizardPaths(RealmModel realm, ClientModel client) {
+    String oldPath = "/realms/" + realm.getName() + "/wizard/";
+    String path =
+        UriBuilder.fromPath("/realms/{realm}/wizard/").build(realm.getName()).toASCIIString();
+    if (oldPath.equals(path)) return;
+    // Only update the generated defaults. Deployments may register additional redirect URLs.
+    if (oldPath.equals(client.getBaseUrl())) client.setBaseUrl(path);
+    var redirects = new HashSet<>(client.getRedirectUris());
+    if (redirects.remove(oldPath + "*")) {
+      redirects.add(path + "*");
+      client.setRedirectUris(redirects);
+    }
   }
 }

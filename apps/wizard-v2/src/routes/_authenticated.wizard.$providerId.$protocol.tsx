@@ -20,6 +20,7 @@ import { useOrgAccess } from "@/hooks/useOrgAccess";
 import { GlobalAccessDeniedGate } from "@/components/org-access";
 import { getOrCreateAlias } from "@/lib/alias";
 import { getRuntimeConfig } from "@/runtime-config";
+import { getSetupSession } from "@/lib/setup-link";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -45,7 +46,7 @@ function WizardPage() {
   const { isEnabled, loading } = useProtocolFilter();
 
   // Send direct links for disabled protocols back to the protocol picker.
-  if (!isEnabled(protocol as Protocol)) {
+  if (!isEnabled(providerId, protocol as Protocol)) {
     if (loading) return null;
     return (
       <Navigate
@@ -63,6 +64,7 @@ function WizardPage() {
   if (protocol === "scim" && !orgId) {
     return <ScimRequiresOrgGate />;
   }
+  if (getRuntimeConfig().nativeOrganizations) return <WizardSession />;
 
   return (
     <OrgScopeGate orgId={orgId}>
@@ -83,12 +85,11 @@ function OrgScopeGate({
   orgId: string | null;
   children: ReactNode;
 }) {
-  const { nativeOrganizations: native } = getRuntimeConfig();
-  const { eligibleOrgs, realmAccess } = useOrgAccess(native);
-  if (orgId && !native) return children;
+  const { eligibleOrgs, realmAccess } = useOrgAccess(false);
+  if (orgId) return children;
   if (realmAccess === "loading") return null;
   if (realmAccess === "denied") {
-    return <GlobalAccessDeniedGate hasOrgs={eligibleOrgs.length > 0} native={native} />;
+    return <GlobalAccessDeniedGate hasOrgs={eligibleOrgs.length > 0} />;
   }
   return children;
 }
@@ -99,7 +100,7 @@ function WizardSession() {
   const provider = allProviders.find((p) => p.id === providerId)!;
 
   const sessionKey = `p2_${providerId}_${protocol}`;
-  const alias = getOrCreateAlias(sessionKey, `${providerId}-${protocol}`);
+  const alias = getSetupSession()?.alias ?? getOrCreateAlias(sessionKey, `${providerId}-${protocol}`);
 
   const apiContext = useWizardApi(orgId);
 

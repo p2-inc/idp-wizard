@@ -10,6 +10,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.HashMap;
+import java.util.Map;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.OrganizationModel;
 import org.keycloak.organization.admin.resource.OrganizationIdentityProvidersResource;
@@ -41,6 +42,15 @@ public class NativeOrganizationResource {
   private IdentityProvidersResource providers() {
     return new IdentityProvidersResource(
         session.getContext().getRealm(), session, permissions, adminEvent);
+  }
+
+  @GET
+  @Path("permissions")
+  public Map<String, Boolean> permissions() {
+    return Map.of(
+        "manageIdentityProviders",
+        permissions.realm().canManageIdentityProviders()
+            && permissions.orgs().canManage(session.getContext().getOrganization()));
   }
 
   @POST

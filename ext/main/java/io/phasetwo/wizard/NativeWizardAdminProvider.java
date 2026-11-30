@@ -1,9 +1,14 @@
 package io.phasetwo.wizard;
 
 import com.google.auto.service.AutoService;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.organization.admin.resource.OrganizationsResource;
@@ -41,21 +46,44 @@ public class NativeWizardAdminProvider
         || !((WizardResourceProviderFactory) factory).usesNativeOrganizations()) {
       throw new NotFoundException();
     }
-    return new NativeOrganizations(session, permissions, adminEvent);
+    return new NativeOrganizations(
+        session,
+        permissions,
+        adminEvent,
+        WizardResourceProviderFactory.VERSION_V2.equals(
+            ((WizardResourceProviderFactory) factory).resolveVersion(realm)));
   }
 
   public static final class NativeOrganizations {
     private final KeycloakSession session;
     private final AdminPermissionEvaluator permissions;
     private final AdminEventBuilder adminEvent;
+    private final boolean setupLinksEnabled;
 
     NativeOrganizations(
         KeycloakSession session,
         AdminPermissionEvaluator permissions,
-        AdminEventBuilder adminEvent) {
+        AdminEventBuilder adminEvent,
+        boolean setupLinksEnabled) {
       this.session = session;
       this.permissions = permissions;
       this.adminEvent = adminEvent;
+      this.setupLinksEnabled = setupLinksEnabled;
+    }
+
+    @GET
+    @Path("permissions")
+    public Response permissions() {
+      permissions.realm().requireManageIdentityProviders();
+      return Response.noContent().header("Cache-Control", "no-store").build();
+    }
+
+    @POST
+    @Path("organizations/{orgId}/setup-links")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response issueSetupLink(@PathParam("orgId") String id) {
+      if (!setupLinksEnabled) throw new NotFoundException();
+      return new NativeSetupLinks(session).issue(id, permissions, adminEvent);
     }
 
     @Path("organizations/{orgId}")

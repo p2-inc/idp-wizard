@@ -115,19 +115,40 @@ The wizard uses Phase Two Organizations by default.
 
 #### Native Keycloak Organizations (wizard-v2)
 
-Install the wizard JAR on Keycloak 26.8.2, enable Organizations in the target realm, and select the backend at server startup:
+Install the wizard JAR on Keycloak 26.8.2 and enable Organizations in the target realm. Set the following environment variable in your Keycloak deployment. The wizard reads it when Keycloak starts.
 
-```sh
-KC_SPI_REALM_RESTAPI_EXTENSION__WIZARD__ORGANIZATION_PROVIDER=keycloak bin/kc.sh start
+```dotenv
+KC_SPI_REALM_RESTAPI_EXTENSION__WIZARD__ORGANIZATION_PROVIDER=keycloak
 ```
 
 The deployment option accepts `phasetwo` (default) or `keycloak`. Native SAML and OIDC setup requires only the wizard JAR and wizard-v2, the default frontend. The setting selects the organization store for the whole server. Provision the target organizations in Keycloak before switching an existing Phase Two deployment. Open `/realms/{realm}/wizard/` to select an organization, or pass its native ID in `?org_id={id}`. Global setup uses the Keycloak realm Admin API.
 
-Organization-scoped IdP writes require permission to view and manage the selected organization and the `manage-identity-providers` role. That role also grants realm-wide IdP management through Keycloak’s standard Admin API. The picker also needs permission to list organizations. Creating a companion client for an IdP-initiated flow requires native client creation permission. The wizard creates the IdP and associates it with the organization in a single transaction. Keycloak can show the provider after resolving the organization. For automatic email-domain redirection, choose the domain in the organization's identity-provider settings and enable **Redirect when email domain matches**.
+In the signed-in wizard, organization-scoped IdP writes require permission to view and manage the selected organization and the `manage-identity-providers` role. That role also grants realm-wide IdP management through Keycloak’s standard Admin API. The picker lists organizations the operator may view. After an organization is selected, the wizard checks its direct-write permission before showing the setup guides. An operator who can only issue links there still sees **Create SSO setup link**. Creating a companion client for an IdP-initiated flow requires native client creation permission. The wizard creates the IdP and associates it with the organization in a single transaction. Keycloak can show the provider after resolving the organization. For automatic email-domain redirection, choose the domain in the organization's identity-provider settings and enable **Redirect when email domain matches**.
 
 The native wizard client uses the target realm by default. At startup and on realm creation the wizard assigns Keycloak's built-in `kc-admin-api` scope to the `idp-wizard` client as a default, including on existing clients. This supplies the Admin API token scope and audience. Keycloak authorizes each operation using the signed-in administrator's permissions. If you override the authentication realm, register the target realm's wizard redirect URI on the authentication realm's `idp-wizard` client. The Phase Two pending-validation flow and organization SCIM configuration use the Phase Two backend.
 
-To run the native Admin API integration tests against a local Keycloak with the wizard installed, export `KC_BASE_URL`, `KC_ADMIN_USER` and `KC_ADMIN_PASS` for its master administrator. From `apps/wizard-v2`, run `pnpm exec playwright test --config e2e-native`. The tests create disposable realms and check organization linking, duplicate aliases and delegated mapper writes using fine-grained organization permissions.
+##### Share a native SSO setup link
+
+A platform operator can invite a customer to configure one new SAML or OIDC connection for one organization. The issuer needs permission to view that organization and manage identity providers in the target realm. For a realm-local operator, grant the built-in `realm-management` client roles `view-organizations` and `manage-identity-providers`. For a master-realm operator, assign the corresponding roles on the target realm’s `{realm}-realm` client. IdP management is a realm-wide privilege. A backend issuing on behalf of customers must authorize the requester for the target organization. Recipients need no Keycloak account or role.
+
+Bookmark **SSO setup** at `/realms/master/wizard/start` on the Keycloak frontend. On the first visit, choose **Platform sign-in** for a master account, or enter the login realm name and choose **Sign in to your realm**. This opens the named realm directly. Realm and organization lists are loaded only after sign-in. The launcher remembers the login realm in this browser. A platform operator selects a target realm after signing in. A realm-local operator goes directly to the organization selector. Choose the organization, click **Create SSO setup link**, then **Copy link**. The JAR serves the launcher with the default Keycloak themes.
+
+The issuer page calls the Admin API on the wizard's advertised origin. If your reverse proxy exposes the Admin API only on a separate admin hostname, issue links from your backend using that hostname. Recipients open the returned link on the public frontend hostname.
+
+A backend can also issue a link directly, using an access token authorized for the target realm's Admin API. The request takes no body.
+
+```sh
+curl --request POST --header "Authorization: Bearer $ACCESS_TOKEN" \
+  "$KEYCLOAK_URL/admin/realms/$REALM/wizard/organizations/$ORG_ID/setup-links"
+```
+
+The `201 Created` JSON response contains `url` and `expiresAt` (Unix seconds). Anyone with the unredeemed link can use it. It expires after 24 hours and can be exchanged once. Opening it starts a setup session in that browser tab for up to one hour, capped by the link's original expiry. The server fixes the organization and provider alias at issuance. The session can import metadata, create its assigned provider and add supported profile mappers. It grants no access to the standard Keycloak Admin API.
+
+Keycloak's single-use store holds the organization ID, connection ID and expiry under a hash of each random ticket or session token. The wizard returns the original link once. On stock Keycloak 26.8.2 these entries live in the `actionTokens` cache and can be lost on a full restart. Issue a fresh link if that happens. Completed identity providers and mappers persist as regular Keycloak data.
+
+Recipients can use HTTPS directory URLs without registering customer hostnames. The recipient’s browser reads metadata URLs and submits the document to the wizard. If the directory blocks cross-origin browser reads, use the generic SAML guide to upload a metadata file or the generic OpenID Connect guide to enter endpoints manually. Broker sign-in uses Keycloak’s normal outbound connectivity. The realm must use the built-in first broker login flow to issue a link and create its provider. SAML requires a signing certificate. Delegated OIDC supports client-secret authentication and requires a JWKS endpoint. Login.gov uses private-key authentication and is available in the signed-in wizard.
+
+To run the native Admin API integration tests against a local Keycloak with the wizard installed, export `KC_BASE_URL`, `KC_ADMIN_USER` and `KC_ADMIN_PASS` for its master administrator. From `apps/wizard-v2`, run `pnpm exec playwright test --config e2e-native`. The tests cover setup-link issuance and scope, organization linking, duplicate aliases and mapper permissions.
 
 > :information_source: How the two wizard versions differ, and how the default is chosen, is documented in [apps/wizard-v2/README.md](apps/wizard-v2/README.md#choosing-between-wizard-v1-and-wizard-v2).
 
