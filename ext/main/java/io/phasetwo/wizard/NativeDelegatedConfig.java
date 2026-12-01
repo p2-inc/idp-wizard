@@ -58,13 +58,12 @@ final class NativeDelegatedConfig {
   }
 
   static IdentityProviderRepresentation provider(
-      RealmModel realm, IdentityProviderRepresentation request) {
-    if (request == null || request.getConfig() == null)
-      throw new BadRequestException("Configuration is required.");
+      RealmModel realm, String assignedAlias, IdentityProviderRepresentation request) {
+    if (request == null || !assignedAlias.equals(request.getAlias()))
+      throw new BadRequestException("Use the provider alias issued with this invitation.");
+    if (request.getConfig() == null) throw new BadRequestException("Configuration is required.");
     String type = request.getProviderId();
     requireProtocol(type);
-    if (!required(request.getAlias(), "Alias").matches("[A-Za-z0-9][A-Za-z0-9._-]{0,254}"))
-      throw new BadRequestException("Invalid identity provider alias.");
     AuthenticationFlowModel flow = requireFirstBrokerLoginFlow(realm);
     Map<String, String> input = request.getConfig();
     Map<String, String> config = new HashMap<>();
@@ -107,7 +106,7 @@ final class NativeDelegatedConfig {
     config.put("syncMode", "IMPORT");
     config.put(OrganizationModel.HIDE_IDP_ON_LOGIN_WHEN_ORGANIZATION_UNKNOWN, "true");
     IdentityProviderRepresentation safe = new IdentityProviderRepresentation();
-    safe.setAlias(request.getAlias());
+    safe.setAlias(assignedAlias);
     safe.setDisplayName(request.getDisplayName());
     safe.setProviderId(type);
     safe.setEnabled(true);

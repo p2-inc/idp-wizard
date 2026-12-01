@@ -22,9 +22,6 @@ export interface DescribeHttpErrorParams {
    * message so the admin knows what to ask for.
    */
   requiredRole?: string;
-  /** Native organization IdP writes require permission on the realm and organization. */
-  nativeOrgIdpWrite?: boolean;
-  setupLink?: boolean;
   /**
    * Message for a 409 Conflict, when the action has a more helpful one than
    * the server's text (e.g. creating an IdP whose alias is already taken).
@@ -67,17 +64,8 @@ export function describeHttpError({
   fallback,
   scope,
   requiredRole,
-  nativeOrgIdpWrite,
-  setupLink,
   conflictMessage,
 }: DescribeHttpErrorParams): string {
-  if (setupLink && (status === 401 || status === 403))
-    return "This setup session is no longer authorized. Request a new link.";
-  if (setupLink && status >= 500)
-    return "The setup service couldn’t complete this step. Try this step again in this tab.";
-  if (setupLink && status === 409)
-    return extractServerMessage(data) ?? "This setup conflicts with the saved connection. Contact the administrator who sent your link.";
-  if (nativeOrgIdpWrite && (status === 401 || status === 403)) return "Access denied.";
   if (status === 401 || status === 403) {
     const base =
       requiredRole === "manage-identity-providers"

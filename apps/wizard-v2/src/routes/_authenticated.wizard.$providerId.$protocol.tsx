@@ -36,17 +36,19 @@ export const Route = createFileRoute(
     if (!provider.protocols.includes(params.protocol as Protocol)) {
       throw redirect({ to: "/wizard/$providerId", params });
     }
+    return { provider };
   },
   component: WizardPage,
 });
 
 function WizardPage() {
   const { providerId, protocol } = Route.useParams();
+  const { provider } = Route.useRouteContext();
   const { org_id: orgId = null } = Route.useSearch();
   const { isEnabled, loading } = useProtocolFilter();
 
   // Send direct links for disabled protocols back to the protocol picker.
-  if (!isEnabled(providerId, protocol as Protocol)) {
+  if (!isEnabled(provider, protocol as Protocol)) {
     if (loading) return null;
     return (
       <Navigate
@@ -85,7 +87,7 @@ function OrgScopeGate({
   orgId: string | null;
   children: ReactNode;
 }) {
-  const { eligibleOrgs, realmAccess } = useOrgAccess(false);
+  const { eligibleOrgs, realmAccess } = useOrgAccess();
   if (orgId) return children;
   if (realmAccess === "loading") return null;
   if (realmAccess === "denied") {
@@ -97,7 +99,7 @@ function OrgScopeGate({
 function WizardSession() {
   const { providerId, protocol } = Route.useParams();
   const { org_id: orgId = null } = Route.useSearch();
-  const provider = allProviders.find((p) => p.id === providerId)!;
+  const { provider } = Route.useRouteContext();
 
   const sessionKey = `p2_${providerId}_${protocol}`;
   const alias = getSetupSession()?.alias ?? getOrCreateAlias(sessionKey, `${providerId}-${protocol}`);

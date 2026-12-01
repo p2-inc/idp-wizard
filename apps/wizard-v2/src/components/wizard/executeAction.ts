@@ -30,8 +30,8 @@ import { resolveValue, resolveTemplate, buildTemplateContext } from "./resolveTe
 import { clearAlias } from "@/lib/alias";
 import { resolveIdpTestLink } from "@/lib/idp-test-link";
 import { fetchWithAuth } from "@/oidc";
-import { getSetupSession } from "@/lib/setup-link";
-import { getRuntimeConfig } from "@/runtime-config";
+import { nativeOrganizationWriteError } from "@/api/native-organizations";
+import { getSetupSession, setupSessionError } from "@/lib/setup-link";
 import {
   describeHttpError,
   idpConflictMessage,
@@ -542,15 +542,15 @@ export async function executeAction(
       const allowed = httpAction.allowStatuses?.includes(result.status) ?? false;
       if (!result.ok && !allowed) {
         const scope = errorScopeFor(url, params.orgId);
-        const errorMsg = describeHttpError({
+        const nativeError = getSetupSession()
+          ? setupSessionError(result.status, result.data)
+          : nativeOrganizationWriteError(params.orgId, httpAction.endpoint, result.status);
+        const errorMsg = nativeError ?? describeHttpError({
           status: result.status,
           data: result.data,
           fallback: httpAction.messages?.error,
           scope,
-          setupLink: !!getSetupSession(),
           requiredRole: requiredRoleFor(httpAction.endpoint, scope),
-          nativeOrgIdpWrite: getRuntimeConfig().nativeOrganizations && !!params.orgId &&
-            (httpAction.endpoint === "createIdp" || httpAction.endpoint === "addMappers"),
           conflictMessage:
             httpAction.endpoint === "createIdp"
               ? idpConflictMessage(scope)

@@ -1,5 +1,6 @@
 import type { RuntimeConfig } from "@/runtime-config";
 import type { WizardDefinition } from "@/components/wizard/types";
+import { extractServerMessage } from "@/lib/http-error";
 
 interface SetupSession {
   sessionToken: string;
@@ -15,6 +16,12 @@ let setupBase: string;
 /** The server fixes the organization and broker alias when it issues a link. */
 export function getSetupSession() {
   return session;
+}
+
+export function setupSessionError(status: number, data: unknown) {
+  if (status === 401 || status === 403) return "You can’t continue setup with this link. Ask the sender for a new one.";
+  if (status >= 500) return "The setup service couldn’t complete this step. Try this step again in this tab.";
+  if (status === 409) return extractServerMessage(data) ?? "This setup conflicts with the saved connection. Contact the administrator who sent your link.";
 }
 
 export function takeSetupTicket() {
@@ -77,6 +84,7 @@ export async function initializeSetupSession(config: RuntimeConfig, ticket: stri
     location.searchParams.set("setup", "link");
     history.replaceState(history.state, "", location);
   }
+  return value;
 }
 
 export function setupEndpoints() {
@@ -90,7 +98,6 @@ export function setupEndpoints() {
   };
 }
 
-// Use the same upload endpoint as a local file. Only the recipient's browser contacts the directory.
 async function metadataUpload(fromUrl: string, providerId: string): Promise<FormData> {
   const url = new URL(fromUrl);
   if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("Invalid metadata URL");

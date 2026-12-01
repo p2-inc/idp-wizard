@@ -104,6 +104,9 @@ test("an IdP manager can issue a one-connection invitation for a native organiza
       config: { clientId: "workforce", clientSecret: randomUUID(), issuer: directory,
         authorizationUrl: directory + "/authorize", tokenUrl: directory + "/token", jwksUrl: directory + "/keys" } };
     expect((await request.post(providers, { data })).status()).toBe(401);
+    expect((await request.post(providers, {
+      headers: link.headers, data: { ...data, alias: another.alias },
+    })).status()).toBe(400);
     expect((await request.post(providers, { headers: link.headers, data: {
       ...data, config: { ...data.config, clientAuthMethod: "private_key_jwt",
         clientSecret: "-----BEGIN PRIVATE KEY-----\ntest-only\n-----END PRIVATE KEY-----" },
@@ -204,6 +207,10 @@ test("links a native organization IdP and rejects a duplicate alias", async ({ r
         config: expect.objectContaining({ "kc.org.broker.login.hide-when-org-unknown": "true" }),
       }),
     ]);
+    const legacy = await request.put(api, { headers, data: { attributes: { "_providerConfig.wizard.version": "v1" } } });
+    expect(legacy.status()).toBe(204);
+    await expect(await request.get(`${org}/identity-providers`, { headers })).toBeOK();
+    expect((await request.get(`${providers}/${data.alias}`, { headers })).status()).toBe(404);
   } finally {
     expect((await request.delete(api, { headers })).status()).toBe(204);
   }

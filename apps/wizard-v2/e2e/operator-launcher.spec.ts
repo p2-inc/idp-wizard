@@ -63,13 +63,14 @@ test("the platform picker uses target realm IdP roles and resets the selected or
     "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
   await page.addInitScript(() => {
     (globalThis as { __WIZARD_MOCK_ID_TOKEN__?: unknown }).__WIZARD_MOCK_ID_TOKEN__ = { resource_access: {
+      "master-realm": { roles: ["manage-identity-providers"] },
       "atlas-realm": { roles: ["manage-identity-providers"] },
       "meridian-realm": { roles: ["manage-identity-providers"] },
       "other-realm": { roles: ["view-realm"] },
     } };
   });
   await page.route("**/admin/realms?*", route => route.fulfill({ json: [
-    { realm: "atlas", displayName: "Atlas Workforce" }, { realm: "meridian" }, { realm: "other" },
+    { realm: "master" }, { realm: "atlas", displayName: "Atlas Workforce" }, { realm: "meridian" }, { realm: "other" },
   ] }));
   await page.route("**/organizations?*", route => {
     const realm = new URL(route.request().url()).pathname.split("/")[3];
@@ -77,7 +78,8 @@ test("the platform picker uses target realm IdP roles and resets the selected or
   });
   await page.goto("/start/setup");
   const realm = page.getByRole("combobox", { name: "Realm", exact: true });
-  await expect(realm.getByRole("option")).toHaveCount(3);
+  await expect(realm.getByRole("option")).toHaveCount(4);
+  await expect(realm.getByRole("option", { name: "master", exact: true })).toHaveCount(1);
   await realm.selectOption({ label: "Atlas Workforce" });
   const org = page.getByRole("combobox", { name: "Organization", exact: true });
   await org.selectOption("atlas");
@@ -107,10 +109,15 @@ test("without mapped roles the platform picker verifies access to each visible r
 });
 
 for (const realm of ["master", "atlas"]) {
-  test(`an ordinary ${realm} account sees only a denial in the link launcher`, { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
+  test(`an ordinary ${realm} account gets access guidance without seeing the directory`, { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
     await page.route("**/keycloak.json", route => route.fulfill({ json: { realm,
       "auth-server-url": new URL(baseURL!).origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
-    await page.route("**/admin/realms?*", route => route.fulfill({ json: [{ realm: "atlas" }] }));
+    if (realm === "master") await page.addInitScript(() => {
+      (globalThis as { __WIZARD_MOCK_ID_TOKEN__?: unknown }).__WIZARD_MOCK_ID_TOKEN__ = {
+        resource_access: { "realm-management": { roles: ["manage-identity-providers"] } },
+      };
+    });
+    await page.route("**/admin/realms?*", route => route.fulfill({ json: [{ realm: "master" }, { realm: "atlas" }] }));
     await page.route("**/wizard/permissions", route => route.fulfill({ status: 403 }));
     const orgRequests: string[] = [];
     await page.route("**/organizations?*", route => {
@@ -118,23 +125,52 @@ for (const realm of ["master", "atlas"]) {
       return route.fulfill({ json: [{ id: "atlas", name: "Atlas Manufacturing" }] });
     });
     await page.goto("/start/setup");
-    await expect(page.getByRole("main")).toHaveText("Access denied.");
+    await expect(page.getByRole("alert")).toHaveText(realm === "master"
+      ? "No realm is available for SSO setup with this account. Ask an administrator to check your manage-identity-providers role for the realm you need."
+      : "Your account needs the manage-identity-providers role to administer SSO in this realm. Ask an administrator to grant it.");
+    await expect(page.getByRole("main")).not.toContainText(/atlas/i);
     await expect(page.getByRole("combobox")).toHaveCount(0);
     expect(await page.evaluate(key => localStorage.getItem(key), `idp-wizard:login-realm:${new URL(baseURL!).origin}`)).toBeNull();
     expect(orgRequests).toEqual([]);
   });
 }
 
-test("a permission service outage offers a retry without showing admin controls", { tag: "@mock-oidc" }, async ({ page }) => {
-  await mockNativeBootstrap(page);
-  await page.route("**/wizard/permissions", route => route.fulfill({ status: 503 }));
-  for (const path of ["/start/setup", "/", "/wizard/adfs/saml"]) {
-    await page.goto(path);
-    await expect(page.getByRole("alert")).toHaveText("Setup is temporarily unavailable. Reload to try again.");
+for (const [status, message] of [
+  [401, "Sign in again to continue SSO setup."],
+  [403, "You can’t list realms for SSO setup. Ask an administrator for access to the realm you need."],
+] as const) {
+  test(`a ${status} from the realm list explains how the operator can proceed`, { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
+    await page.route("**/keycloak.json", route => route.fulfill({ json: { realm: "master",
+      "auth-server-url": new URL(baseURL!).origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
+    await page.route("**/admin/realms?*", route => route.fulfill({ status }));
+    await page.goto("/start/setup");
+    await expect(page.getByRole("alert")).toHaveText(message);
     await expect(page.getByRole("combobox")).toHaveCount(0);
-    await expect(page.getByPlaceholder("Search providers...")).toHaveCount(0);
-  }
+  });
+}
+
+test("the Phase Two deployment explains why the native setup-link page is unavailable", { tag: "@mock-oidc" }, async ({ page }) => {
+  await page.goto("/start/setup");
+  await expect(page.getByRole("alert")).toHaveText("This setup-link page is unavailable in this deployment.");
+  await expect(page.getByRole("combobox")).toHaveCount(0);
 });
+
+for (const [status, message] of [
+  [401, "Sign in again to continue SSO setup."],
+  [404, "SSO setup is unavailable in this realm. Ask an administrator to check the wizard settings."],
+  [503, "Setup is temporarily unavailable. Reload to try again."],
+] as const) {
+  test(`a ${status} from the permission service gives a recovery step without showing admin controls`, { tag: "@mock-oidc" }, async ({ page }) => {
+    await mockNativeBootstrap(page);
+    await page.route("**/wizard/permissions", route => route.fulfill({ status }));
+    for (const path of ["/start/setup", "/", "/wizard/adfs/saml"]) {
+      await page.goto(path);
+      await expect(page.getByRole("alert")).toHaveText(message);
+      await expect(page.getByRole("combobox")).toHaveCount(0);
+      await expect(page.getByPlaceholder("Search providers...")).toHaveCount(0);
+    }
+  });
+}
 
 test("an authorized admin with an empty organization list sees an empty state", { tag: "@mock-oidc" }, async ({ page }) => {
   await mockNativeBootstrap(page);

@@ -37,6 +37,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
         ? "cloud"
         : "onprem";
 
+    const usePhaseTwoApi = apiMode === "cloud" && !nativeOrganizations;
     const adminBase = `${serverUrl}/admin`;
 
     const api = {
@@ -65,7 +66,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
           redirectUri: stripOidcParams(window.location.href),
         }),
       endpoints:
-        apiMode === "cloud" && orgId && !nativeOrganizations
+        usePhaseTwoApi && orgId
           ? {
               importConfig: `${serverUrl}/realms/${realm}/orgs/${orgId}/idps/import-config`,
               createIdp: `${serverUrl}/realms/${realm}/orgs/${orgId}/idps`,
@@ -105,7 +106,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
 
     const orgsClient = createOrgsClient(serverUrl);
     const adminClient = createAdminClient(serverUrl);
-    const activeClient = apiMode === "cloud" && !nativeOrganizations ? orgsClient : adminClient;
+    const activeClient = usePhaseTwoApi ? orgsClient : adminClient;
 
     return { orgId, apiMode, realm, serverUrl, api, orgsClient, adminClient, activeClient };
   }, [orgId, config.apiMode]);

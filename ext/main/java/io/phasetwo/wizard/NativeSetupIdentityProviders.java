@@ -77,7 +77,7 @@ public class NativeSetupIdentityProviders {
     if (form.getFirst("providerId") == null || form.getFirst("file") == null)
       throw new BadRequestException("Provider type and metadata file are required.");
     String protocol = form.getFirst("providerId").asString();
-    IdentityProviderFactory<?> factory = factory(protocol);
+    NativeDelegatedConfig.requireProtocol(protocol);
     try (InputStream stream = form.getFirst("file").asInputStream()) {
       byte[] bytes = stream.readNBytes(MAX_METADATA_BYTES + 1);
       if (bytes.length > MAX_METADATA_BYTES)
@@ -101,17 +101,14 @@ public class NativeSetupIdentityProviders {
           throw new BadRequestException("Invalid X.509 signing certificate.");
         }
       }
-      return parse(factory, new String(bytes, StandardCharsets.UTF_8));
+      return parseMetadata(protocol, new String(bytes, StandardCharsets.UTF_8));
     }
   }
 
-  private IdentityProviderFactory<?> factory(String type) {
-    NativeDelegatedConfig.requireProtocol(type);
-    return (IdentityProviderFactory<?>)
-        session.getKeycloakSessionFactory().getProviderFactory(IdentityProvider.class, type);
-  }
-
-  private Map<String, String> parse(IdentityProviderFactory<?> factory, String document) {
+  private Map<String, String> parseMetadata(String protocol, String document) {
+    var factories = session.getKeycloakSessionFactory();
+    var factory =
+        (IdentityProviderFactory<?>) factories.getProviderFactory(IdentityProvider.class, protocol);
     try {
       Map<String, String> config = factory.parseConfig(session, document);
       if (config == null || config.isEmpty()) throw new IllegalArgumentException();
@@ -123,9 +120,8 @@ public class NativeSetupIdentityProviders {
 
   @POST
   public Response create(IdentityProviderRepresentation request) {
-    if (request == null || !NativeSetupLinks.alias(connectionId).equals(request.getAlias()))
-      throw new BadRequestException("Use the provider alias issued with this invitation.");
-    IdentityProviderRepresentation safe = NativeDelegatedConfig.provider(realm, request);
+    IdentityProviderRepresentation safe =
+        NativeDelegatedConfig.provider(realm, NativeSetupLinks.alias(connectionId), request);
     // The database also enforces this stable ID if an administrator renames the provider.
     safe.setInternalId(connectionId);
     try {

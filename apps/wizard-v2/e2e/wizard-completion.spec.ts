@@ -85,11 +85,26 @@ for (const failure of ["offline", "unavailable"]) {
   });
 }
 
-test("an expired customer session asks the sender for a new link after refresh", async ({ page }) => {
+test("opening the operator page with a customer link returns to its organization’s setup", async ({ page }) => {
   await mockSetupLink(page, "sso-atlas");
-  await page.goto("/?org_id=atlas#setup=one-use-ticket");
+  const adminRequests: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.includes("/admin/realms")) adminRequests.push(request.url());
+  });
+  await page.goto("/start/setup?org_id=atlas#setup=one-use-ticket");
   await expect(page.getByText("Set up SSO for Atlas Manufacturing")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create SSO setup link" })).toHaveCount(0);
+  expect(adminRequests).toEqual([]);
+});
+
+test("an expired customer session asks the sender for a new link during setup and after refresh", async ({ page, wizard }) => {
+  await mockSetupLink(page, "sso-atlas");
+  await page.goto("/wizard/auth0/saml?org_id=atlas#setup=one-use-ticket");
+  await wizard.clickNext();
+  await wizard.uploadFile(/Metadata File/i, SAML_METADATA_FILE);
   await page.clock.setFixedTime(new Date(Date.now() + 11 * 60 * 1000));
+  await wizard.submitForm(/Validate File/i);
+  await wizard.waitForError("You can’t continue setup with this link. Ask the sender for a new one.");
   await page.reload();
   await expect(page.getByText("Your setup session has expired. Ask the sender for a new link.")).toBeVisible();
 });
@@ -435,7 +450,7 @@ test.describe("SAML IdP creation errors — Auth0", () => {
   });
 
   for (const denied of ["provider", "mapper"]) {
-    test(`native organization ${denied} 403 shows access denied`, { tag: "@mock-oidc" }, async ({ page, wizard }) => {
+    test(`native organization ${denied} 403 identifies the denied action`, { tag: "@mock-oidc" }, async ({ page, wizard }) => {
       await mockNativeBootstrap(page);
       const providers = "**/wizard/organizations/native-acme/identity-providers";
       await page.route(providers, (route) =>
@@ -445,7 +460,8 @@ test.describe("SAML IdP creation errors — Auth0", () => {
         route.fulfill({ status: 403, json: {} }));
       await goToSamlConfirmation(page, wizard, "/wizard/auth0/saml?org_id=native-acme");
       await wizard.confirm(/Create SAML Identity Provider/i);
-      await expect(page.getByText("Access denied.", { exact: true })).toBeVisible();
+      const action = denied === "provider" ? "add an identity provider" : "add a mapper";
+      await expect(page.getByText(`You don’t have permission to ${action} for this organization. Ask an administrator for access.`)).toBeVisible();
     });
   }
 

@@ -3,7 +3,7 @@ import { ChevronLeft } from "lucide-react";
 import { allProviders, type Provider } from "@/data/providers";
 import { useProviderLogo } from "@/hooks/useProviderLogo";
 import { getSetupSession } from "@/lib/setup-link";
-import { NativeDirectGuide } from "@/components/native-direct-setup-gate";
+import { NativeAdminGate } from "@/components/native-direct-setup-gate";
 import { getRuntimeConfig } from "@/runtime-config";
 
 function ProviderBadge({ provider }: { provider: Provider }) {
@@ -75,7 +75,7 @@ function AuthenticatedLayout() {
     </div>
   );
   if (provider && !setup && getRuntimeConfig().nativeOrganizations) {
-    return <NativeDirectGuide orgId={orgId ?? null}>{layout}</NativeDirectGuide>;
+    return <NativeAdminGate orgId={orgId}>{layout}</NativeAdminGate>;
   }
   return layout;
 }

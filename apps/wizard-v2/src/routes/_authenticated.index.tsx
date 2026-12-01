@@ -33,6 +33,7 @@ import { useWizardConfig } from "@/hooks/useWizardConfig";
 import { getRuntimeConfig } from "@/runtime-config";
 import { useOrgDisplayNames } from "@/hooks/useOrgDisplayNames";
 import { useOrgAccess, type OrgAccess } from "@/hooks/useOrgAccess";
+import { useNativeOrganizations } from "@/hooks/useNativeOrganizations";
 import { getSetupSession } from "@/lib/setup-link";
 import {
   defaultOrgId,
@@ -42,7 +43,7 @@ import {
 } from "@/lib/org-access";
 import { NoIdpAccessNotice } from "@/components/org-access";
 import { CreateSetupLink } from "@/components/create-setup-link";
-import { NativeAccessError, NativeDirectSetupGate } from "@/components/native-direct-setup-gate";
+import { NativeAdminGate, NativeDirectSetupGate } from "@/components/native-direct-setup-gate";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -330,20 +331,40 @@ function InstructionsDialog() {
 // ---------------------------------------------------------------------------
 function ProviderSelectorPage() {
   const setup = getSetupSession();
-  if (!setup) return <SignedInProviderSelector />;
-  const org = { id: setup.organizationId, name: setup.organizationName, missingRoles: [] };
-  return <ProviderSelector orgs={[org]} eligibleOrgs={[org]} realmAccess="denied" nativeListFailed={false} />;
+  if (setup) {
+    const orgs = [{ id: setup.organizationId, name: setup.organizationName, missingRoles: [] }];
+    return <ProviderSelector orgs={orgs} eligibleOrgs={orgs} realmAccess="denied" />;
+  }
+  if (getRuntimeConfig().nativeOrganizations) {
+    return (
+      <NativeAdminGate>
+        <NativeProviderSelector />
+      </NativeAdminGate>
+    );
+  }
+  return <PhaseTwoProviderSelector />;
 }
 
-function SignedInProviderSelector() {
-  const native = getRuntimeConfig().nativeOrganizations;
-  const access = useOrgAccess(native, true);
-  if (native && access.realmAccess === "loading") return null;
-  if (native && access.realmAccess !== "granted") return <NativeAccessError unavailable={access.realmAccess === "unavailable"} />;
+function PhaseTwoProviderSelector() {
+  const access = useOrgAccess();
   return <ProviderSelector {...access} />;
 }
 
-function ProviderSelector({ orgs, eligibleOrgs, realmAccess, nativeListFailed }: OrgAccess) {
+function NativeProviderSelector() {
+  const { orgs, status } = useNativeOrganizations();
+  return (
+    <ProviderSelector
+      orgs={orgs}
+      eligibleOrgs={orgs}
+      realmAccess="granted"
+      orgListUnavailable={status === "unavailable"}
+    />
+  );
+}
+
+function ProviderSelector({
+  orgs, eligibleOrgs, realmAccess, orgListUnavailable,
+}: OrgAccess & { orgListUnavailable?: boolean }) {
   const setup = getSetupSession();
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
@@ -471,7 +492,7 @@ function ProviderSelector({ orgs, eligibleOrgs, realmAccess, nativeListFailed }:
           onChange={handleOrgChange}
         />
       )}
-      {native && showPicker && realmAccess === "granted" && (
+      {native && showPicker && (
         <CreateSetupLink key={orgId} organization={orgs.find(org => org.id === orgId)} />
       )}
       {setup && <p className="font-medium">Set up SSO for {setup.organizationName}</p>}
@@ -479,7 +500,7 @@ function ProviderSelector({ orgs, eligibleOrgs, realmAccess, nativeListFailed }:
       {globalDenied && eligibleOrgs.length === 0 && (
         <NoIdpAccessNotice className="w-full max-w-sm" />
       )}
-      {nativeListFailed && (
+      {orgListUnavailable && (
         <p role="status" className="text-muted-foreground w-full max-w-sm text-center text-xs">
           Could not load organizations. Reload to try again.
         </p>
@@ -491,7 +512,7 @@ function ProviderSelector({ orgs, eligibleOrgs, realmAccess, nativeListFailed }:
       )}
 
       {/* Provider search card */}
-      <NativeDirectSetupGate orgId={orgId} hideUnavailable>
+      <NativeDirectSetupGate orgId={orgId}>
       <div className="bg-card border-border w-full max-w-sm overflow-hidden rounded-xl border shadow-md">
         <div className="border-border border-b p-3">
           <div className="relative">

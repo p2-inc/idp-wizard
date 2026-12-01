@@ -1,51 +1,67 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { nativeOrganizationUrl } from "@/api/native-organizations";
-import { useRealmIdpAccess } from "@/hooks/useRealmIdpAccess";
+import { checkNativeRealmAccess, nativeOrganizationUrl, readNativeRoleClaims, type NativeAccess } from "@/api/native-organizations";
 import { getSetupSession } from "@/lib/setup-link";
-import { fetchWithAuth } from "@/oidc";
+import { fetchWithAuth, useOidc } from "@/oidc";
 import { getRuntimeConfig } from "@/runtime-config";
 
-export function NativeAccessError({ unavailable }: { unavailable: boolean }) {
-  return <p role="alert" className="mx-auto my-16 text-sm">
-    {unavailable ? "Setup is temporarily unavailable. Reload to try again." : "Access denied."}
-  </p>;
+async function canConfigure(orgId: string | undefined, signal: AbortSignal): Promise<NativeAccess> {
+  const { serverUrl, targetRealm } = getRuntimeConfig();
+  if (!orgId) {
+    const claims = await readNativeRoleClaims();
+    return checkNativeRealmAccess(decodeURIComponent(targetRealm), claims, signal);
+  }
+
+  const org = nativeOrganizationUrl(`${serverUrl}/admin`, targetRealm, orgId);
+  const response = await fetchWithAuth(`${org}/permissions`, { signal, cache: "no-store", redirect: "error" });
+  if (response.status === 403 || response.status === 404) return "denied";
+  if (!response.ok) throw response;
+  return (await response.json()).manageIdentityProviders === true ? "allowed" : "denied";
 }
 
-interface GateProps { orgId: string | null; children: ReactNode; hideUnavailable?: boolean }
-
-export function NativeDirectGuide({ orgId, children }: GateProps) {
-  const access = useRealmIdpAccess(true);
-  if (access === "loading") return null;
-  if (access !== "granted") return <NativeAccessError unavailable={access === "unavailable"} />;
-  return <NativeDirectSetupGate orgId={orgId}>{children}</NativeDirectSetupGate>;
+interface AccessProps {
+  orgId?: string;
+  children: ReactNode;
+  hideNotice?: boolean;
 }
 
-export function NativeDirectSetupGate({ orgId, children, hideUnavailable }: GateProps) {
-  if (!orgId || !getRuntimeConfig().nativeOrganizations || getSetupSession()) return children;
-  return <OrganizationWriteAccess key={orgId} orgId={orgId} hideUnavailable={hideUnavailable}>{children}</OrganizationWriteAccess>;
-}
-
-// Native organization representations omit the caller's fine-grained permissions.
-function OrganizationWriteAccess({ orgId, children, hideUnavailable }: GateProps & { orgId: string }) {
-  const [access, setAccess] = useState<"allowed" | "denied" | "unavailable">();
+function AccessGate({ orgId, children, hideNotice }: AccessProps) {
+  const { decodedIdToken } = useOidc();
+  const [access, setAccess] = useState<NativeAccess | "signed-out" | "unavailable">();
   useEffect(() => {
     const abort = new AbortController();
-    const { serverUrl, targetRealm } = getRuntimeConfig();
-    const org = nativeOrganizationUrl(`${serverUrl}/admin`, targetRealm, orgId);
-    async function check() {
-      const response = await fetchWithAuth(`${org}/permissions`, { signal: abort.signal, cache: "no-store", redirect: "error" });
-      if (!response.ok && ![401, 403, 404].includes(response.status)) throw new Error();
-      const allowed = response.ok && (await response.json()).manageIdentityProviders === true;
-      if (!abort.signal.aborted) {
-        setAccess(allowed ? "allowed" : "denied");
-      }
-    }
-    void check().catch(() => {
-      if (!abort.signal.aborted) setAccess("unavailable");
-    });
+    canConfigure(orgId, abort.signal).then(
+      result => {
+        if (!abort.signal.aborted) setAccess(result);
+      },
+      error => {
+        if (!abort.signal.aborted) setAccess(error instanceof Response && error.status === 401 ? "signed-out" : "unavailable");
+      },
+    );
     return () => abort.abort();
-  }, [orgId]);
+  }, [orgId, decodedIdToken]);
+
   if (access === "allowed") return children;
-  if (!access || hideUnavailable) return null;
-  return <NativeAccessError unavailable={access === "unavailable"} />;
+  if (!access || hideNotice) return null;
+  const messages = {
+    denied: orgId
+      ? "You can’t configure identity providers for this organization. Ask an administrator for access."
+      : "Your account needs the manage-identity-providers role to administer SSO in this realm. Ask an administrator to grant it.",
+    "signed-out": "Sign in again to continue SSO setup.",
+    "not-found": "SSO setup is unavailable in this realm. Ask an administrator to check the wizard settings.",
+    unavailable: "Setup is temporarily unavailable. Reload to try again.",
+  };
+  return <p role="alert" className="mx-auto my-16 text-sm">{messages[access]}</p>;
+}
+
+export function NativeAdminGate({ orgId, children }: { orgId?: string; children: ReactNode }) {
+  return (
+    <AccessGate>
+      {orgId ? <AccessGate key={orgId} orgId={orgId}>{children}</AccessGate> : children}
+    </AccessGate>
+  );
+}
+
+export function NativeDirectSetupGate({ orgId, children }: { orgId: string | null; children: ReactNode }) {
+  if (!orgId || !getRuntimeConfig().nativeOrganizations || getSetupSession()) return children;
+  return <AccessGate key={orgId} orgId={orgId} hideNotice>{children}</AccessGate>;
 }

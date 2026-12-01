@@ -42,33 +42,27 @@ public class NativeWizardAdminProvider
         session
             .getKeycloakSessionFactory()
             .getProviderFactory(RealmResourceProvider.class, getId());
-    if (!(factory instanceof WizardResourceProviderFactory)
-        || !((WizardResourceProviderFactory) factory).usesNativeOrganizations()) {
+    if (!(factory instanceof WizardResourceProviderFactory)) throw new NotFoundException();
+    var wizard = (WizardResourceProviderFactory) factory;
+    if (!wizard.usesNativeOrganizations()
+        || !WizardResourceProviderFactory.VERSION_V2.equals(wizard.resolveVersion(realm))) {
       throw new NotFoundException();
     }
-    return new NativeOrganizations(
-        session,
-        permissions,
-        adminEvent,
-        WizardResourceProviderFactory.VERSION_V2.equals(
-            ((WizardResourceProviderFactory) factory).resolveVersion(realm)));
+    return new NativeOrganizations(session, permissions, adminEvent);
   }
 
   public static final class NativeOrganizations {
     private final KeycloakSession session;
     private final AdminPermissionEvaluator permissions;
     private final AdminEventBuilder adminEvent;
-    private final boolean setupLinksEnabled;
 
     NativeOrganizations(
         KeycloakSession session,
         AdminPermissionEvaluator permissions,
-        AdminEventBuilder adminEvent,
-        boolean setupLinksEnabled) {
+        AdminEventBuilder adminEvent) {
       this.session = session;
       this.permissions = permissions;
       this.adminEvent = adminEvent;
-      this.setupLinksEnabled = setupLinksEnabled;
     }
 
     @GET
@@ -82,7 +76,6 @@ public class NativeWizardAdminProvider
     @Path("organizations/{orgId}/setup-links")
     @Produces(MediaType.APPLICATION_JSON)
     public Response issueSetupLink(@PathParam("orgId") String id) {
-      if (!setupLinksEnabled) throw new NotFoundException();
       return new NativeSetupLinks(session).issue(id, permissions, adminEvent);
     }
 

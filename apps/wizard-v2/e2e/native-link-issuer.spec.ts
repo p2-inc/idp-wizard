@@ -69,18 +69,23 @@ test("a direct guide checks the selected organization's write permission before 
   await page.route("**/wizard/organizations/atlas/permissions", route =>
     route.fulfill({ json: { manageIdentityProviders: false } }));
   await page.goto("/wizard/adfs/saml?org_id=atlas");
-  await expect(page.getByRole("alert")).toHaveText("Access denied.");
+  await expect(page.getByRole("alert")).toHaveText("You can’t configure identity providers for this organization. Ask an administrator for access.");
   await expect(page.getByRole("button", { name: /^Next/ })).toHaveCount(0);
   await expect(page).toHaveURL(/org_id=atlas$/);
 });
 
-test("server denial does not expose a setup link", { tag: "@mock-oidc" }, async ({ page }) => {
-  await page.route("**/wizard/organizations/atlas/setup-links", route => route.fulfill({status: 403}));
-  await page.goto("/?org_id=atlas");
-  await page.getByRole("button", { name: "Create SSO setup link" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Access denied.");
-  await expect(page.getByRole("textbox", {name: "Setup link"})).toHaveCount(0);
-});
+for (const [status, notice] of [
+  [401, "Sign in again to create a setup link."],
+  [403, "You don’t have permission to create a setup link for this organization. Ask an administrator to check your manage-identity-providers role and your access to view this organization."],
+] as const) {
+  test(`a ${status} explains why the operator cannot issue a link`, { tag: "@mock-oidc" }, async ({ page }) => {
+    await page.route("**/wizard/organizations/atlas/setup-links", route => route.fulfill({ status }));
+    await page.goto("/?org_id=atlas");
+    await page.getByRole("button", { name: "Create SSO setup link" }).click();
+    await expect(page.getByRole("alert")).toHaveText(notice);
+    await expect(page.getByRole("textbox", { name: "Setup link" })).toHaveCount(0);
+  });
+}
 
 test("the issuer sees the realm's setup prerequisite when a link cannot be created", { tag: "@mock-oidc" }, async ({ page }) => {
   const errorMessage = "Delegated setup requires the built-in first broker login flow.";

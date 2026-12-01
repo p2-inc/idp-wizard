@@ -63,14 +63,33 @@ test.describe("native organization mode", () => {
     expect(phaseTwoRequests).toEqual([]);
   });
 
-  test("the native home shows only a denial to an account without admin access", { tag: "@mock-oidc" }, async ({ page }) => {
+  test("the native home explains how to request access without showing admin controls", { tag: "@mock-oidc" }, async ({ page }) => {
     await signInAs(page, NO_REALM_ROLES);
     await page.goto("/");
     const notice = page.getByRole("alert");
-    await expect(notice).toHaveText("Access denied.");
+    await expect(notice).toHaveText("Your account needs the manage-identity-providers role to administer SSO in this realm. Ask an administrator to grant it.");
     await expect(page.getByPlaceholder("Search providers...")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Create SSO setup link" })).toHaveCount(0);
   });
+
+  for (const [status, message] of [
+    [401, "Sign in again to select an organization."],
+    [403, "You can’t select an organization. Ask an administrator for access to view organizations in this realm."],
+    [404, "The organization directory is unavailable in this realm. Ask an administrator to check the realm settings."],
+    [503, "Could not load organizations. Reload to try again."],
+  ] as const) {
+    test(`directory ${status} preserves realm setup and explains why the link launcher cannot open`, { tag: "@mock-oidc" }, async ({ page }) => {
+      await signInAs(page, REALM_ADMIN);
+      const directory = "**/admin/realms/wizard/organizations?*";
+      await page.route(directory, route => route.fulfill({ status }));
+      await Promise.all([page.waitForResponse(directory), page.goto("/")]);
+      await expect(page.getByPlaceholder("Search providers...")).toBeVisible();
+      await expect(page.getByText("Could not load organizations.", { exact: false })).toHaveCount(status === 503 ? 1 : 0);
+      await page.goto("/start/setup");
+      await expect(page.getByRole("alert")).toHaveText(message);
+      await expect(page.getByRole("button", { name: "Create SSO setup link" })).toHaveCount(0);
+    });
+  }
 
   test("a Phase Two organization role alone cannot open a native direct setup guide", { tag: "@mock-oidc" }, async ({ page }) => {
     await signInAs(page, {
@@ -78,9 +97,9 @@ test.describe("native organization mode", () => {
       organizations: { "org-a": { name: "Acme", roles: IDP_ROLES } },
     });
     await page.goto("/wizard/openid/oidc?org_id=org-a");
-    await expect(page.getByRole("alert")).toHaveText("Access denied.");
+    await expect(page.getByRole("alert")).toContainText("manage-identity-providers");
     await page.goto("/wizard/openid?org_id=org-a");
-    await expect(page.getByRole("alert")).toHaveText("Access denied.");
+    await expect(page.getByRole("alert")).toContainText("manage-identity-providers");
     await expect(page.getByRole("banner")).toHaveCount(0);
     await expect(page.getByText("Choose a protocol to configure.")).toHaveCount(0);
   });
@@ -112,14 +131,6 @@ test.describe("native organization mode", () => {
 // ── Pure rules ─────────────────────────────────────────────────────────────
 
 test.describe("org access rules", () => {
-  test("native master access uses the management client for the target realm", () => {
-    const roles = ["manage-identity-providers"];
-    expect(realmIdpAccess([{ "master-realm": { roles } }], "master", "master", true)).toBe("granted");
-    expect(realmIdpAccess([{ "realm-management": { roles } }], "master", "master", true)).toBe("denied");
-    expect(realmIdpAccess([{ "acme-realm": { roles } }], "master", "acme", true)).toBe("granted");
-    expect(realmIdpAccess([{ "realm-management": { roles } }], "acme", "acme", true)).toBe("granted");
-  });
-
   test("an org needs only the identity-provider roles", () => {
     const [idpOnly, orgOnly, none] = listOrgOptions({
       a: { name: "Acme", roles: IDP_ROLES },

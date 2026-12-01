@@ -6,7 +6,7 @@ import { ThemeProvider } from "./components/theme-provider";
 import { OperatorSignIn } from "./components/operator-sign-in";
 import { initOidc } from "./oidc";
 import { getBasepath, loadRuntimeConfig } from "./runtime-config";
-import { getSetupSession, initializeSetupSession, takeSetupTicket } from "./lib/setup-link";
+import { initializeSetupSession, takeSetupTicket } from "./lib/setup-link";
 import "./index.css";
 
 // The SPI serves the app under /realms/{realm}/wizard/, so client-side routing has to
@@ -40,17 +40,21 @@ function renderFatal(message: string) {
 // the wizard running against defaults with no indication anything was wrong.
 loadRuntimeConfig()
   .then(async (config) => {
-    await initializeSetupSession(config, ticket);
-    const signIn = !getSetupSession() && config.nativeOrganizations &&
-      window.location.pathname.replace(/\/$/, "") === config.basepath.replace(/\/$/, "") + "/start";
-    if (!getSetupSession() && !signIn) await initOidc(config);
-    return signIn;
+    const setup = await initializeSetupSession(config, ticket);
+    if (!setup) {
+      const path = window.location.pathname.replace(/\/$/, "");
+      if (config.nativeOrganizations && path === config.basepath.replace(/\/$/, "") + "/start") {
+        return <OperatorSignIn />;
+      }
+      await initOidc(config);
+    }
+    return <RouterProvider router={router} />;
   })
-  .then((signIn) => {
+  .then((app) => {
     createRoot(rootElement).render(
       <StrictMode>
         <ThemeProvider defaultTheme="system" storageKey="wizard-theme">
-          {signIn ? <OperatorSignIn /> : <RouterProvider router={router} />}
+          {app}
         </ThemeProvider>
       </StrictMode>,
     );

@@ -3,6 +3,7 @@ package io.phasetwo.wizard;
 import com.google.common.collect.ImmutableMap;
 import jakarta.activation.MimetypesFileTypeMap;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -37,7 +38,7 @@ public class WizardResourceProvider implements RealmResourceProvider {
   private final KeycloakSession session;
   private final String authRealmOverride;
   private final String version;
-  private final boolean nativeOrganizations;
+  private final boolean nativeOrganizationSetup;
 
   public WizardResourceProvider(KeycloakSession session, String authRealmOverride, String version) {
     this(session, authRealmOverride, version, false);
@@ -51,7 +52,8 @@ public class WizardResourceProvider implements RealmResourceProvider {
     this.session = session;
     this.authRealmOverride = authRealmOverride;
     this.version = version;
-    this.nativeOrganizations = nativeOrganizations;
+    this.nativeOrganizationSetup =
+        nativeOrganizations && WizardResourceProviderFactory.VERSION_V2.equals(version);
   }
 
   @Override
@@ -61,8 +63,7 @@ public class WizardResourceProvider implements RealmResourceProvider {
 
   @Path("setup")
   public NativeSetupLinks setupLinks() {
-    if (!nativeOrganizations || !WizardResourceProviderFactory.VERSION_V2.equals(version))
-      throw new jakarta.ws.rs.NotFoundException();
+    if (!nativeOrganizationSetup) throw new NotFoundException();
     return new NativeSetupLinks(session);
   }
 
@@ -227,7 +228,7 @@ public class WizardResourceProvider implements RealmResourceProvider {
             .put("realm", authRealmOverride)
             .put("auth-server-url", getBaseUrl(uriInfo))
             .put("resource", WizardResourceProviderFactory.CONFIG_CLIENT_ID);
-    if (nativeOrganizations && WizardResourceProviderFactory.VERSION_V2.equals(version)) {
+    if (nativeOrganizationSetup) {
       json.put("organizationProvider", "keycloak");
     }
     return Response.ok(json.build()).build();

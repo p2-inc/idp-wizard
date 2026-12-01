@@ -8,12 +8,18 @@ import { extractServerMessage } from "@/lib/http-error";
 import { fetchWithAuth } from "@/oidc";
 import { getRuntimeConfig } from "@/runtime-config";
 
+const directoryErrors = {
+  "signed-out": "Sign in again to select an organization.",
+  denied: "You can’t select an organization. Ask an administrator for access to view organizations in this realm.",
+  "not-found": "The organization directory is unavailable in this realm. Ask an administrator to check the realm settings.",
+  unavailable: "Could not load organizations. Reload to try again.",
+};
+
 export function OrganizationSetupLinks({ realm, children }: { realm: string; children?: ReactNode }) {
-  const { orgs, failed, loading, denied } = useNativeOrganizations(true, realm);
+  const { orgs, status } = useNativeOrganizations(realm);
   const [id, setId] = useState("");
-  if (loading) return null;
-  if (denied) return <p role="alert">Access denied.</p>;
-  if (failed) return <p role="alert">Could not load organizations. Reload to try again.</p>;
+  if (status === "loading") return null;
+  if (status !== "ready") return <p role="alert">{directoryErrors[status]}</p>;
   if (!orgs.length) return <>{children}<p role="status">No organizations are available for setup with this account.</p></>;
   return (
     <div className="space-y-4">
@@ -50,7 +56,8 @@ export function CreateSetupLink({ organization, realm = decodeURIComponent(getRu
       const url = `${serverUrl}/admin/realms/${encodeURIComponent(realm)}/wizard/organizations/${encodeURIComponent(organization.id)}/setup-links`;
       const res = await fetchWithAuth(url, { method: "POST" });
       if (!res.ok) {
-        if (res.status === 401 || res.status === 403) setError("Access denied.");
+        if (res.status === 401) setError("Sign in again to create a setup link.");
+        else if (res.status === 403) setError("You don’t have permission to create a setup link for this organization. Ask an administrator to check your manage-identity-providers role and your access to view this organization.");
         else if (res.status === 404) setError("This organization is unavailable. Reload and select an organization.");
         else if (res.status === 409) setError(extractServerMessage(await res.json().catch(() => null)) || failure);
         else setError(failure);

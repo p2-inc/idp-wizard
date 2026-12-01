@@ -4,41 +4,15 @@ import { useWizardConfig } from "@/hooks/useWizardConfig";
 import { getRuntimeConfig } from "@/runtime-config";
 import { getSetupSession } from "@/lib/setup-link";
 
-interface ProtocolFlags {
-  enableLdap: boolean;
-  enableScim: boolean;
-  setupLink?: boolean;
-}
-
-/**
- * Whether a protocol is allowed by the realm's wizard config.
- *
- * LDAP has a realm flag. The SCIM setup flow currently uses Phase Two's
- * organization configuration API.
- */
-export function isProtocolEnabled(
-  providerId: string,
-  protocol: Protocol,
-  config: ProtocolFlags,
-): boolean {
-  // The Login.gov guide requires private_key_jwt. Delegated OIDC supports client secrets.
-  if (config.setupLink) return protocol === "saml" || (protocol === "oidc" && providerId !== "logingov");
-  if (protocol === "ldap") return config.enableLdap;
-  if (protocol === "scim") return config.enableScim;
-  return true;
-}
-
 /**
  * Returns `provider` with disabled protocols removed, or `null` when none remain
  * (e.g. the generic LDAP provider while LDAP is disabled).
  */
-export function filterProviderProtocols(
+function filterProviderProtocols(
   provider: Provider,
-  config: ProtocolFlags,
+  isEnabled: (provider: Provider, protocol: Protocol) => boolean,
 ): Provider | null {
-  const protocols = provider.protocols.filter((p) =>
-    isProtocolEnabled(provider.id, p, config),
-  );
+  const protocols = provider.protocols.filter(protocol => isEnabled(provider, protocol));
   if (protocols.length === 0) return null;
   if (protocols.length === provider.protocols.length) return provider;
   return { ...provider, protocols };
@@ -55,14 +29,18 @@ export function useProtocolFilter() {
   const setupLink = !!getSetupSession();
 
   const isEnabled = useCallback(
-    (providerId: string, protocol: Protocol) => isProtocolEnabled(providerId, protocol, { enableLdap, enableScim, setupLink }),
+    (provider: Provider, protocol: Protocol) => {
+      if (setupLink) return protocol === "saml" || (protocol === "oidc" && !provider.oidcRequiresPrivateKey);
+      if (protocol === "scim") return enableScim;
+      return protocol !== "ldap" || enableLdap;
+    },
     [enableLdap, enableScim, setupLink],
   );
 
   const filterProviders = useCallback(
     (list: Provider[]): Provider[] =>
-      list.flatMap((p) => filterProviderProtocols(p, { enableLdap, enableScim, setupLink }) ?? []),
-    [enableLdap, enableScim, setupLink],
+      list.flatMap((p) => filterProviderProtocols(p, isEnabled) ?? []),
+    [isEnabled],
   );
 
   return { isEnabled, filterProviders, loading };
