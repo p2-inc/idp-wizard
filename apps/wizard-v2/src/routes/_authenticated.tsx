@@ -2,6 +2,9 @@ import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-r
 import { ChevronLeft } from "lucide-react";
 import { allProviders, type Provider } from "@/data/providers";
 import { useProviderLogo } from "@/hooks/useProviderLogo";
+import { getSetupSession } from "@/lib/setup-link";
+import { NativeAdminGate } from "@/components/native-direct-setup-gate";
+import { getRuntimeConfig } from "@/runtime-config";
 
 function ProviderBadge({ provider }: { provider: Provider }) {
   const logo = useProviderLogo(provider.logo);
@@ -36,11 +39,15 @@ function AuthenticatedLayout() {
   const providerId = params?.providerId;
   const protocol = params?.protocol;
   const provider = providerId ? allProviders.find((p) => p.id === providerId) : null;
+  const setup = getSetupSession();
+  if (setup && orgId !== setup.organizationId) {
+    return <p role="alert" className="p-6">This setup session is for {setup.organizationName} only.</p>;
+  }
 
   // On wizard step pages the sidebar owns the back button and provider identity
   const showHeader = !isHome && !protocol;
 
-  return (
+  const layout = (
     <div className="flex h-screen flex-col">
       {showHeader && (
         <header className="border-border shrink-0 border-b">
@@ -67,4 +74,8 @@ function AuthenticatedLayout() {
       </main>
     </div>
   );
+  if (provider && !setup && getRuntimeConfig().nativeOrganizations) {
+    return <NativeAdminGate orgId={orgId}>{layout}</NativeAdminGate>;
+  }
+  return layout;
 }

@@ -27,14 +27,17 @@ interface KeycloakJson {
   realm: string;
   "auth-server-url": string;
   resource: string;
+  organizationProvider?: "phasetwo" | "keycloak";
 }
 
 export interface RuntimeConfig {
+  /** Resolved before any organization picker or wizard can issue requests. */
+  nativeOrganizations: boolean;
   /** Keycloak base URL, no trailing slash. Includes the relative path (e.g. `/auth`) when set. */
   serverUrl: string;
   /** Realm we authenticate against. May differ from `targetRealm`. */
   authRealm: string;
-  /** Realm being configured — the one whose IdPs the wizard creates. */
+  /** Target realm path segment. In native mode this is URL-encoded. */
   targetRealm: string;
   /** OIDC client id. */
   clientId: string;
@@ -111,6 +114,7 @@ function fromEnv(basepath: string): RuntimeConfig {
     }
     // Mock mode deliberately runs without a Keycloak; values are unused.
     return {
+      nativeOrganizations: false,
       serverUrl: "",
       authRealm: "",
       targetRealm: "",
@@ -122,6 +126,7 @@ function fromEnv(basepath: string): RuntimeConfig {
 
   const { serverUrl, realm } = parseIssuerUri(envIssuer);
   return {
+    nativeOrganizations: false,
     serverUrl,
     authRealm: realm,
     targetRealm: realmFromPath(basepath) || realm,
@@ -134,21 +139,34 @@ function fromEnv(basepath: string): RuntimeConfig {
 async function resolveRuntimeConfig(): Promise<RuntimeConfig> {
   const basepath = getBasepath();
 
-  // Mock mode never talks to a server.
-  if (isMock) return fromEnv(basepath);
-
   const kc = await fetchKeycloakJson();
-  if (!kc?.realm || !kc["auth-server-url"] || !kc.resource) return fromEnv(basepath);
+  if (!kc || ![kc.realm, kc["auth-server-url"], kc.resource].every(
+    (value) => typeof value === "string" && value.trim(),
+  )) {
+    // A deployed wizard must know its backend even if the bundle contains dev settings.
+    const wizardPath = /\/realms\/[^/]+\/wizard(?:\/|$)/;
+    if (wizardPath.test(basepath) || wizardPath.test(location.pathname)) {
+      throw new Error("Could not load valid wizard startup settings from keycloak.json.");
+    }
+    return fromEnv(basepath);
+  }
+  if (kc.organizationProvider !== undefined &&
+      kc.organizationProvider !== "phasetwo" && kc.organizationProvider !== "keycloak") {
+    throw new Error("Unknown organization provider in keycloak.json.");
+  }
 
   const serverUrl = stripTrailingSlash(kc["auth-server-url"]);
+  const nativeOrganizations = kc.organizationProvider === "keycloak";
+  const authRealmPath = nativeOrganizations ? encodeURIComponent(kc.realm) : kc.realm;
   return {
+    nativeOrganizations,
     serverUrl,
     authRealm: kc.realm,
     // The realm in our own URL is the one being configured; it differs from the auth
     // realm whenever `_providerConfig.wizard.auth-realm-override` is set.
-    targetRealm: realmFromPath(basepath) || kc.realm,
+    targetRealm: realmFromPath(basepath) || authRealmPath,
     clientId: kc.resource,
-    issuerUri: `${serverUrl}/realms/${kc.realm}`,
+    issuerUri: `${serverUrl}/realms/${authRealmPath}`,
     basepath,
   };
 }

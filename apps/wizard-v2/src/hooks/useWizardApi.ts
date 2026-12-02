@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import { useWizardConfig } from "./useWizardConfig";
 import { getRuntimeConfig } from "@/runtime-config";
 import { buildTestLoginUrl, stripOidcParams } from "@/lib/idp-test-link";
+import { nativeOrganizationEndpoints } from "@/api/native-organizations";
+import { getSetupSession, setupEndpoints } from "@/lib/setup-link";
 import { createOrgsClient, createAdminClient, type OrgsClient, type AdminClient } from "@/api/clients";
 import type { WizardContextValue } from "@/context/WizardContext";
 
@@ -26,7 +28,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
   return useMemo(() => {
     // The realm being configured, which is not necessarily the realm we authenticated
     // against — see runtime-config.ts.
-    const { serverUrl, targetRealm: realm } = getRuntimeConfig();
+    const { serverUrl, targetRealm: realm, nativeOrganizations } = getRuntimeConfig();
 
     // org_id in the URL always means cloud mode; otherwise use the realm config value
     const apiMode: "cloud" | "onprem" = orgId
@@ -35,6 +37,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
         ? "cloud"
         : "onprem";
 
+    const usePhaseTwoApi = apiMode === "cloud" && !nativeOrganizations;
     const adminBase = `${serverUrl}/admin`;
 
     const api = {
@@ -63,7 +66,7 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
           redirectUri: stripOidcParams(window.location.href),
         }),
       endpoints:
-        apiMode === "cloud" && orgId
+        usePhaseTwoApi && orgId
           ? {
               importConfig: `${serverUrl}/realms/${realm}/orgs/${orgId}/idps/import-config`,
               createIdp: `${serverUrl}/realms/${realm}/orgs/${orgId}/idps`,
@@ -96,12 +99,14 @@ export function useWizardApi(orgId: string | null): WizardApiContext {
               // SCIM is per-org only — wizard is gated before these are reached
               getOrgConfig: "",
               setOrgScim: "",
+              ...(nativeOrganizations && orgId && nativeOrganizationEndpoints(adminBase, realm, orgId)),
+              ...(getSetupSession() && setupEndpoints()),
             },
     };
 
     const orgsClient = createOrgsClient(serverUrl);
     const adminClient = createAdminClient(serverUrl);
-    const activeClient = apiMode === "cloud" ? orgsClient : adminClient;
+    const activeClient = usePhaseTwoApi ? orgsClient : adminClient;
 
     return { orgId, apiMode, realm, serverUrl, api, orgsClient, adminClient, activeClient };
   }, [orgId, config.apiMode]);
