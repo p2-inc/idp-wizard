@@ -1,4 +1,12 @@
+import type { Page } from "@playwright/test";
 import { expect, mockNativeBootstrap, test } from "./fixtures/test";
+
+async function serveWizardMount(page: Page, origin: string, mount: string) {
+  await page.route(url => [mount, mount + "start", mount + "start/setup"].includes(url.pathname), async route => {
+    const shell = await route.fetch({ url: origin + "/" });
+    await route.fulfill({ response: shell, body: (await shell.text()).replace("<head>", `<head><base href="${mount}">`) });
+  });
+}
 
 test("a mounted native wizard uses the realm name for roles and encodes its API paths once", { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
   const realm = "Atlas Café";
@@ -6,10 +14,7 @@ test("a mounted native wizard uses the realm name for roles and encodes its API 
   const origin = new URL(baseURL!).origin;
   const mount = `/realms/${segment}/wizard/`;
   const admin = `/admin/realms/${segment}`;
-  await page.route(url => url.pathname === mount, async route => {
-    const shell = await route.fetch({ url: origin + "/" });
-    await route.fulfill({ response: shell, body: (await shell.text()).replace("<head>", `<head><base href="${mount}">`) });
-  });
+  await serveWizardMount(page, origin, mount);
   await page.route("**/keycloak.json", route => route.fulfill({ json: { realm: "master",
     "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
   await page.addInitScript(name => {
@@ -29,66 +34,134 @@ test("a mounted native wizard uses the realm name for roles and encodes its API 
   await expect(page.getByRole("dialog")).toContainText("Atlas Manufacturing");
 });
 
-test("realm sign-in navigates directly without searching for realms or organizations", async ({ page, baseURL }) => {
+test("a direct realm URL opens its organizations even if an older launcher remembered another realm", { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
   const origin = new URL(baseURL!).origin;
-  const lookups: string[] = [];
-  await page.route(origin + "/keycloak.json", route => route.fulfill({ json: {
-    realm: "master", "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak",
+  const mount = "/realms/atlas/wizard/";
+  await serveWizardMount(page, origin, mount);
+  await page.route("**/keycloak.json", route => route.fulfill({ json: {
+    realm: "atlas", "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak",
   } }));
-  // Stop at the destination document so this test measures only the signed-out launcher's requests.
-  await page.route("**/wizard/start/setup", route => route.fulfill({ contentType: "text/html", body: "<title>Sign in</title>" }));
-  await page.route(/\/(?:admin\/realms\b|realms\/[^/]+\/wizard\/keycloak\.json)/, route => {
-    lookups.push(route.request().url());
-    return route.fulfill({ status: 404 });
-  });
-  await page.goto("/start");
-  const name = page.getByRole("textbox", { name: "Realm name" });
-  await name.fill("missing");
-  await expect(page.getByRole("combobox")).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign in to your realm" }).click();
-  await expect(page).toHaveURL(origin + "/realms/missing/wizard/start/setup");
-  await page.goBack();
-  await name.fill("atlas");
-  await page.getByRole("button", { name: "Sign in to your realm" }).click();
-  await expect(page).toHaveURL(origin + "/realms/atlas/wizard/start/setup");
-  await page.evaluate(key => localStorage.setItem(key, "atlas"), `idp-wizard:login-realm:${origin}`);
-  await page.goto("/start");
-  await expect(page).toHaveURL(origin + "/realms/atlas/wizard/start/setup");
-  expect(lookups).toEqual([]);
+  await page.addInitScript(key => localStorage.setItem(key, "meridian"), `idp-wizard:login-realm:${origin}`);
+  await page.route("**/admin/realms/atlas/wizard/permissions", route => route.fulfill({ status: 204 }));
+  await page.route("**/admin/realms/atlas/organizations?*", route => route.fulfill({ json: [{ id: "atlas", name: "Atlas Manufacturing" }] }));
+  await page.goto(mount + "start");
+  const org = page.getByRole("combobox", { name: "Organization", exact: true });
+  await expect(org.getByRole("option", { name: "Atlas Manufacturing" })).toHaveCount(1);
+  await expect(page.getByRole("combobox", { name: "Realm", exact: true })).toHaveCount(0);
 });
 
-test("the platform picker uses target realm IdP roles and resets the selected organization", { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
-  const origin = new URL(baseURL!).origin;
-  await page.route("**/keycloak.json", route => route.fulfill({ json: { realm: "master",
-    "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
+for (const targetRealm of ["master", "atlas", "other"]) {
+  test(`a master-authenticated direct URL for ${targetRealm} lists permitted realms and resets organization on switch`, { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const mount = `/realms/${targetRealm}/wizard/`;
+    await serveWizardMount(page, origin, mount);
+    await page.route("**/keycloak.json", route => route.fulfill({ json: { realm: "master",
+      "auth-server-url": origin, resource: "idp-wizard", organizationProvider: "keycloak" } }));
+    await page.addInitScript(() => {
+      (globalThis as { __WIZARD_MOCK_ID_TOKEN__?: unknown }).__WIZARD_MOCK_ID_TOKEN__ = { resource_access: {
+        "master-realm": { roles: ["manage-identity-providers"] },
+        "atlas-realm": { roles: ["manage-identity-providers"] },
+        "meridian-realm": { roles: ["manage-identity-providers"] },
+        "other-realm": { roles: ["view-realm"] },
+      } };
+    });
+    await page.route("**/admin/realms?*", route => route.fulfill({ json: [
+      { realm: "master" }, { realm: "atlas", displayName: "Atlas Workforce" }, { realm: "meridian" }, { realm: "other" },
+    ] }));
+    await page.route("**/wizard/permissions", route => route.fulfill({ status: 204 }));
+    const orgRequests: string[] = [];
+    await page.route("**/organizations?*", route => {
+      const realm = new URL(route.request().url()).pathname.split("/")[3];
+      orgRequests.push(realm);
+      return route.fulfill({ json: [{ id: realm, name: realm + " organization", enabled: true }] });
+    });
+    await page.goto(mount + (targetRealm === "master" ? "start" : "start/setup"));
+    const realm = page.getByRole("combobox", { name: "Realm", exact: true });
+    await expect(realm.getByRole("option")).toHaveCount(4);
+    await expect(realm.getByRole("option", { name: "master", exact: true })).toHaveCount(1);
+    await expect(realm).toHaveValue(targetRealm === "atlas" ? "atlas" : "");
+    await expect(realm.getByRole("option", { name: "other", exact: true })).toHaveCount(0);
+    if (targetRealm !== "atlas") await realm.selectOption({ label: "Atlas Workforce" });
+    const org = page.getByRole("combobox", { name: "Organization", exact: true });
+    await org.selectOption("atlas");
+    const create = page.getByRole("button", { name: "Create SSO setup link" });
+    await expect(create).toBeEnabled();
+    await realm.selectOption("meridian");
+    await expect(org.getByRole("option", { name: "meridian organization" })).toHaveCount(1);
+    await expect(org).toHaveValue("");
+    await expect(create).toBeDisabled();
+    expect(orgRequests).not.toContain("other");
+    expect(await page.evaluate(key => localStorage.getItem(key), `idp-wizard:login-realm:${origin}`)).toBeNull();
+  });
+}
+
+for (const hasMasterAccess of [true, false]) {
+  test(`the master wizard home reaches other realms ${hasMasterAccess ? "with" : "without"} local SSO permission`, { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const mount = "/realms/master/wizard/";
+    await serveWizardMount(page, origin, mount);
+    await page.route("**/keycloak.json", route => route.fulfill({ json: {
+      realm: "master", resource: "idp-wizard", "auth-server-url": origin, organizationProvider: "keycloak",
+    } }));
+    await page.addInitScript(allowed => {
+      (globalThis as { __WIZARD_MOCK_ID_TOKEN__?: unknown }).__WIZARD_MOCK_ID_TOKEN__ = { resource_access: {
+        "atlas-realm": { roles: ["manage-identity-providers"] },
+        "master-realm": { roles: allowed ? ["manage-identity-providers"] : ["view-realm"] },
+      } };
+    }, hasMasterAccess);
+    await page.route("**/admin/realms?*", route => route.fulfill({ json: [{ realm: "master" }, { realm: "atlas" }] }));
+    await page.route("**/admin/realms/atlas/wizard/permissions", route => route.fulfill({ status: 204 }));
+    await page.route("**/admin/realms/master/organizations?*", route => route.fulfill({ json: [] }));
+    await page.route("**/admin/realms/atlas/organizations?*", route => route.fulfill({ json: [{ id: "atlas", name: "Atlas Manufacturing" }] }));
+    await page.goto(mount);
+    if (hasMasterAccess) {
+      const chooseRealm = page.getByRole("link", { name: "Choose a realm for SSO setup" });
+      await expect(chooseRealm).toBeVisible();
+      await chooseRealm.click();
+    }
+    const realms = page.getByRole("combobox", { name: "Realm", exact: true });
+    await expect(realms.getByRole("option", { name: "master", exact: true })).toHaveCount(hasMasterAccess ? 1 : 0);
+    await expect(realms.getByRole("option", { name: "atlas", exact: true })).toHaveCount(1);
+    await realms.selectOption("atlas");
+    await expect(page.getByRole("combobox", { name: "Organization", exact: true })).toContainText("Atlas Manufacturing");
+  });
+}
+
+test("a master operator can switch away from a realm using wizard v1 before loading its organizations", { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
+  await page.route("**/keycloak.json", route => route.fulfill({ json: {
+    realm: "master", resource: "idp-wizard", "auth-server-url": new URL(baseURL!).origin, organizationProvider: "keycloak",
+  } }));
   await page.addInitScript(() => {
     (globalThis as { __WIZARD_MOCK_ID_TOKEN__?: unknown }).__WIZARD_MOCK_ID_TOKEN__ = { resource_access: {
-      "master-realm": { roles: ["manage-identity-providers"] },
       "atlas-realm": { roles: ["manage-identity-providers"] },
       "meridian-realm": { roles: ["manage-identity-providers"] },
-      "other-realm": { roles: ["view-realm"] },
     } };
   });
-  await page.route("**/admin/realms?*", route => route.fulfill({ json: [
-    { realm: "master" }, { realm: "atlas", displayName: "Atlas Workforce" }, { realm: "meridian" }, { realm: "other" },
-  ] }));
-  await page.route("**/organizations?*", route => {
-    const realm = new URL(route.request().url()).pathname.split("/")[3];
-    return route.fulfill({ json: [{ id: realm, name: realm + " organization", enabled: true }] });
+  await page.route("**/admin/realms?*", route => route.fulfill({ json: [{ realm: "atlas" }, { realm: "meridian" }] }));
+  const permissions: string[] = [];
+  const directories: string[] = [];
+  await page.route("**/wizard/permissions", route => {
+    const target = new URL(route.request().url()).pathname.split("/")[3];
+    permissions.push(target);
+    return route.fulfill({ status: target === "atlas" ? 404 : 204 });
   });
-  await page.goto("/start/setup");
+  await page.route("**/organizations?*", route => {
+    directories.push(new URL(route.request().url()).pathname.split("/")[3]);
+    return route.fulfill({ json: [{ id: "mfg", name: "Meridian Manufacturing" }] });
+  });
+  await page.goto("/start");
   const realm = page.getByRole("combobox", { name: "Realm", exact: true });
-  await expect(realm.getByRole("option")).toHaveCount(4);
-  await expect(realm.getByRole("option", { name: "master", exact: true })).toHaveCount(1);
-  await realm.selectOption({ label: "Atlas Workforce" });
-  const org = page.getByRole("combobox", { name: "Organization", exact: true });
-  await org.selectOption("atlas");
-  const create = page.getByRole("button", { name: "Create SSO setup link" });
-  await expect(create).toBeEnabled();
+  await expect(realm).toBeVisible();
+  expect(permissions).toEqual([]);
+  await realm.selectOption("atlas");
+  await expect(page.getByRole("alert")).toContainText("SSO setup is unavailable in this realm");
+  await expect(page.getByRole("combobox", { name: "Organization" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create SSO setup link" })).toHaveCount(0);
+  expect(directories).toEqual([]);
   await realm.selectOption("meridian");
-  await expect(org.getByRole("option", { name: "meridian organization" })).toHaveCount(1);
-  await expect(org).toHaveValue("");
-  await expect(create).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Organization" })).toContainText("Meridian Manufacturing");
+  expect(new Set(permissions)).toEqual(new Set(["atlas", "meridian"]));
+  expect(new Set(directories)).toEqual(new Set(["meridian"]));
 });
 
 test("without mapped roles the platform picker verifies access to each visible realm", { tag: "@mock-oidc" }, async ({ page, baseURL }) => {
@@ -130,7 +203,6 @@ for (const realm of ["master", "atlas"]) {
       : "Your account needs the manage-identity-providers role to administer SSO in this realm. Ask an administrator to grant it.");
     await expect(page.getByRole("main")).not.toContainText(/atlas/i);
     await expect(page.getByRole("combobox")).toHaveCount(0);
-    expect(await page.evaluate(key => localStorage.getItem(key), `idp-wizard:login-realm:${new URL(baseURL!).origin}`)).toBeNull();
     expect(orgRequests).toEqual([]);
   });
 }
@@ -177,6 +249,6 @@ test("an authorized admin with an empty organization list sees an empty state", 
   await page.route("**/organizations?*", route => route.fulfill({ json: [] }));
   await page.goto("/start/setup");
   await expect(page.getByRole("status")).toHaveText("No organizations are available for setup with this account.");
-  await expect(page.getByRole("button", { name: "Switch account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "SSO setup" })).toBeVisible();
   await expect(page.getByRole("combobox")).toHaveCount(0);
 });

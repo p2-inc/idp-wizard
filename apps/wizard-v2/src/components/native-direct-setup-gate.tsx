@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { checkNativeRealmAccess, nativeOrganizationUrl, readNativeRoleClaims, type NativeAccess } from "@/api/native-organizations";
+import { checkNativeRealmAccess, fetchNativeRealmAccess, nativeOrganizationUrl, readNativeRoleClaims, type NativeAccess } from "@/api/native-organizations";
 import { getSetupSession } from "@/lib/setup-link";
 import { fetchWithAuth, useOidc } from "@/oidc";
 import { getRuntimeConfig } from "@/runtime-config";
@@ -20,16 +20,21 @@ async function canConfigure(orgId: string | undefined, signal: AbortSignal): Pro
 
 interface AccessProps {
   orgId?: string;
+  selectedRealm?: string;
   children: ReactNode;
   hideNotice?: boolean;
+  whenDenied?: ReactNode;
 }
 
-function AccessGate({ orgId, children, hideNotice }: AccessProps) {
+function AccessGate({ orgId, selectedRealm, children, hideNotice, whenDenied }: AccessProps) {
   const { decodedIdToken } = useOidc();
   const [access, setAccess] = useState<NativeAccess | "signed-out" | "unavailable">();
   useEffect(() => {
     const abort = new AbortController();
-    canConfigure(orgId, abort.signal).then(
+    const permission = selectedRealm
+      ? fetchNativeRealmAccess(selectedRealm, abort.signal)
+      : canConfigure(orgId, abort.signal);
+    permission.then(
       result => {
         if (!abort.signal.aborted) setAccess(result);
       },
@@ -38,10 +43,11 @@ function AccessGate({ orgId, children, hideNotice }: AccessProps) {
       },
     );
     return () => abort.abort();
-  }, [orgId, decodedIdToken]);
+  }, [orgId, selectedRealm, decodedIdToken]);
 
   if (access === "allowed") return children;
   if (!access || hideNotice) return null;
+  if (access === "denied" && whenDenied) return whenDenied;
   const messages = {
     denied: orgId
       ? "You can’t configure identity providers for this organization. Ask an administrator for access."
@@ -53,9 +59,9 @@ function AccessGate({ orgId, children, hideNotice }: AccessProps) {
   return <p role="alert" className="mx-auto my-16 text-sm">{messages[access]}</p>;
 }
 
-export function NativeAdminGate({ orgId, children }: { orgId?: string; children: ReactNode }) {
+export function NativeAdminGate({ orgId, selectedRealm, children, whenDenied }: Omit<AccessProps, "hideNotice">) {
   return (
-    <AccessGate>
+    <AccessGate selectedRealm={selectedRealm} whenDenied={whenDenied}>
       {orgId ? <AccessGate key={orgId} orgId={orgId}>{children}</AccessGate> : children}
     </AccessGate>
   );

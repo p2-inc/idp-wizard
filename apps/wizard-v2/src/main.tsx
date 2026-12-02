@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { ThemeProvider } from "./components/theme-provider";
-import { OperatorSignIn } from "./components/operator-sign-in";
 import { initOidc } from "./oidc";
 import { getBasepath, loadRuntimeConfig } from "./runtime-config";
 import { initializeSetupSession, takeSetupTicket } from "./lib/setup-link";
@@ -41,13 +40,7 @@ function renderFatal(message: string) {
 loadRuntimeConfig()
   .then(async (config) => {
     const setup = await initializeSetupSession(config, ticket);
-    if (!setup) {
-      const path = window.location.pathname.replace(/\/$/, "");
-      if (config.nativeOrganizations && path === config.basepath.replace(/\/$/, "") + "/start") {
-        return <OperatorSignIn />;
-      }
-      await initOidc(config);
-    }
+    if (!setup) await initOidc(config);
     return <RouterProvider router={router} />;
   })
   .then((app) => {

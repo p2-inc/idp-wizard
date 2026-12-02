@@ -18,12 +18,16 @@ export async function readNativeRoleClaims() {
 export type NativeAccess = "allowed" | "denied" | "not-found";
 
 export async function checkNativeRealmAccess(realm: string, claims: Array<ResourceAccess | undefined>, signal: AbortSignal): Promise<NativeAccess> {
-  const { serverUrl, authRealm } = getRuntimeConfig();
+  const { authRealm } = getRuntimeConfig();
   if (claims.some(claim => claim !== undefined)) {
     const client = authRealm === "master" ? `${realm}-realm` : "realm-management";
     return claims.some(claim => claim?.[client]?.roles?.includes("manage-identity-providers")) ? "allowed" : "denied";
   }
-  const url = `${serverUrl}/admin/realms/${encodeURIComponent(realm)}/wizard/permissions`;
+  return fetchNativeRealmAccess(realm, signal);
+}
+
+export async function fetchNativeRealmAccess(realm: string, signal: AbortSignal): Promise<NativeAccess> {
+  const url = `${getRuntimeConfig().serverUrl}/admin/realms/${encodeURIComponent(realm)}/wizard/permissions`;
   const response = await fetchWithAuth(url, {
     signal, cache: "no-store", redirect: "error",
   });

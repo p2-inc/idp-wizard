@@ -24,6 +24,53 @@ async function createRealm(request: APIRequestContext, settings: Record<string, 
   return { api: `${realms}/${encodeURIComponent(realm)}`, realm, headers };
 }
 
+async function browserBase(request: APIRequestContext) {
+  const discovery = await request.get(`${base}/realms/master/.well-known/openid-configuration`);
+  await expect(discovery).toBeOK();
+  return new URL("../../", (await discovery.json()).issuer + "/");
+}
+
+test("the realm wizard opens that realm’s login when signed out", async ({ page, request }) => {
+  const server = await browserBase(request);
+  const { api, realm, headers } = await createRealm(request);
+  try {
+    await page.goto(new URL(`realms/${realm}/wizard/start`, server).href);
+    await expect(page.locator("#username")).toBeVisible();
+    expect(new URL(page.url()).pathname).toContain(`/realms/${realm}/`);
+  } finally {
+    expect((await request.delete(api, { headers })).status()).toBe(204);
+  }
+});
+
+test("the master wizard issues a link in another realm with the console closed", async ({ context, page, request }) => {
+  const server = await browserBase(request);
+  const organization = { id: randomUUID(), alias: "atlas", name: "Atlas Manufacturing" };
+  const { api, realm, headers } = await createRealm(request, { organizations: [organization] });
+  try {
+    const consoleUrl = new URL("admin/master/console/", server);
+    await page.goto(consoleUrl.href);
+    await page.locator("#username").fill(process.env.KC_ADMIN_USER ?? "admin");
+    if (!await page.locator("#password").isVisible()) await page.locator("#kc-login").click();
+    await page.locator("#password").fill(process.env.KC_ADMIN_PASS ?? "admin");
+    await page.locator("#kc-login").click();
+    await expect(page).toHaveURL(url => url.pathname === consoleUrl.pathname);
+    await page.close();
+
+    const wizard = await context.newPage();
+    await wizard.goto(new URL("realms/master/wizard/start", server).href);
+    await wizard.getByRole("combobox", { name: "Realm", exact: true }).selectOption(realm);
+    await wizard.getByRole("combobox", { name: "Organization", exact: true }).selectOption(organization.id);
+    const issueUrl = new URL(`admin/realms/${realm}/wizard/organizations/${organization.id}/setup-links`, server);
+    const issued = wizard.waitForResponse(response =>
+      response.request().method() === "POST" && response.url() === issueUrl.href);
+    await wizard.getByRole("button", { name: "Create SSO setup link" }).click();
+    expect((await issued).status()).toBe(201);
+    await expect(wizard.getByRole("dialog")).toContainText(organization.name);
+  } finally {
+    expect((await request.delete(api, { headers })).status()).toBe(204);
+  }
+});
+
 test("an IdP manager can issue a one-connection invitation for a native organization", async ({ request }) => {
   const atlas = { id: randomUUID(), alias: "atlas", name: "Atlas Manufacturing" };
   const meridian = { id: randomUUID(), alias: "meridian", name: "Meridian Systems" };
@@ -292,6 +339,34 @@ test("wizard writes require organization and IdP permissions, including for mapp
       expect.objectContaining({ name: "Department", identityProviderAlias: atlas.alias }),
     ]);
     expect(await savedMappers(meridian.alias)).toEqual([]);
+
+    await test.step("the provider alias selects the intended mapper target", async () => {
+      const atlasProvider = await request.get(`${providers(atlas.id)}/${atlas.alias}`, { headers });
+      await expect(atlasProvider).toBeOK();
+      const siblingAlias: string = (await atlasProvider.json()).internalId;
+      expect(siblingAlias).toEqual(expect.any(String));
+      expect((await createProvider(headers, atlas.id, siblingAlias)).status()).toBe(201);
+
+      const sibling = await request.get(`${providers(atlas.id)}/${siblingAlias}`, { headers });
+      await expect(sibling).toBeOK();
+      const { internalId, alias } = await sibling.json();
+      expect(alias).toBe(siblingAlias);
+      expect(internalId).not.toBe(siblingAlias);
+      expect((await addMapper(headers, atlas.id, alias)).status()).toBe(201);
+      expect(await savedMappers(internalId)).toEqual([
+        expect.objectContaining({ name: "Department", identityProviderAlias: alias }),
+      ]);
+      expect(await savedMappers(atlas.alias)).toHaveLength(1);
+    });
+
+    await test.step("the organization endpoint declines mapper changes to a shared provider", async () => {
+      const link = await request.post(`${api}/organizations/${atlas.id}/identity-providers`, {
+        headers: { ...headers, "Content-Type": "application/json" }, data: JSON.stringify(meridian.alias),
+      });
+      expect(link.status()).toBe(204);
+      expect((await addMapper(headers, atlas.id, meridian.alias)).status()).toBe(409);
+      expect(await savedMappers(meridian.alias)).toEqual([]);
+    });
   } finally {
     expect((await request.delete(api, { headers })).status()).toBe(204);
   }

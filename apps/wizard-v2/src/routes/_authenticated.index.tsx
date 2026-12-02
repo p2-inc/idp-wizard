@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import Fuse from "fuse.js";
 import {
@@ -331,13 +331,15 @@ function InstructionsDialog() {
 // ---------------------------------------------------------------------------
 function ProviderSelectorPage() {
   const setup = getSetupSession();
+  const { org_id } = Route.useSearch();
   if (setup) {
     const orgs = [{ id: setup.organizationId, name: setup.organizationName, missingRoles: [] }];
     return <ProviderSelector orgs={orgs} eligibleOrgs={orgs} realmAccess="denied" />;
   }
-  if (getRuntimeConfig().nativeOrganizations) {
+  const { nativeOrganizations, authRealm } = getRuntimeConfig();
+  if (nativeOrganizations) {
     return (
-      <NativeAdminGate>
+      <NativeAdminGate whenDenied={authRealm === "master" && !org_id ? <Navigate to="/start" replace /> : undefined}>
         <NativeProviderSelector />
       </NativeAdminGate>
     );
@@ -370,7 +372,7 @@ function ProviderSelector({
   const navigate = useNavigate();
   const { config } = useWizardConfig();
   const { filterProviders } = useProtocolFilter();
-  const { nativeOrganizations: native } = getRuntimeConfig();
+  const { nativeOrganizations: native, authRealm } = getRuntimeConfig();
   const { org_id: orgId = null } = Route.useSearch();
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -481,6 +483,9 @@ function ProviderSelector({
         )}
       </div>
 
+      {native && !setup && authRealm === "master" && (
+        <Link to="/start" className="text-primary text-sm underline">Choose a realm for SSO setup</Link>
+      )}
       {showPicker && (
         <OrgPicker
           orgId={orgId}
