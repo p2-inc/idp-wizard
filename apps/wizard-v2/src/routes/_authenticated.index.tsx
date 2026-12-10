@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import Fuse from "fuse.js";
 import {
@@ -28,10 +28,13 @@ import {
   type Protocol,
   type Provider,
 } from "@/data/providers";
-import { useWizardConfig } from "@/hooks/useWizardConfig";
 import { useProtocolFilter } from "@/hooks/useProtocolFilter";
+import { useWizardConfig } from "@/hooks/useWizardConfig";
+import { getRuntimeConfig } from "@/runtime-config";
 import { useOrgDisplayNames } from "@/hooks/useOrgDisplayNames";
-import { useOrgAccess } from "@/hooks/useOrgAccess";
+import { useOrgAccess, type OrgAccess } from "@/hooks/useOrgAccess";
+import { useNativeOrganizations } from "@/hooks/useNativeOrganizations";
+import { getSetupSession } from "@/lib/setup-link";
 import {
   defaultOrgId,
   isEligible,
@@ -39,6 +42,8 @@ import {
   type RealmIdpAccess,
 } from "@/lib/org-access";
 import { NoIdpAccessNotice } from "@/components/org-access";
+import { CreateSetupLink } from "@/components/create-setup-link";
+import { NativeAdminGate, NativeDirectSetupGate } from "@/components/native-direct-setup-gate";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -46,7 +51,7 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute("/_authenticated/")({
   validateSearch: searchSchema,
-  component: ProviderSelector,
+  component: ProviderSelectorPage,
 });
 
 // ---------------------------------------------------------------------------
@@ -228,7 +233,7 @@ function OrgPicker({
           <DialogHeader>
             <DialogTitle>Select Organization</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-1 py-2">
+          <div className="flex max-h-[65dvh] flex-col gap-1 overflow-y-auto py-2">
             {/* Realm-wide option — uses the Keycloak Admin API */}
             <PickerOption
               title="Global"
@@ -311,8 +316,9 @@ function InstructionsDialog() {
             </li>
           </ol>
           <p>
-            You'll need admin access to both your identity provider and this
-            Keycloak realm to complete the setup.
+            {getSetupSession()
+              ? "You'll need access to configure SSO at your identity provider."
+              : "You'll need admin access to both your identity provider and this Keycloak realm to complete the setup."}
           </p>
         </div>
       </DialogContent>
@@ -323,19 +329,55 @@ function InstructionsDialog() {
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
-function ProviderSelector() {
+function ProviderSelectorPage() {
+  const setup = getSetupSession();
+  const { org_id } = Route.useSearch();
+  if (setup) {
+    const orgs = [{ id: setup.organizationId, name: setup.organizationName, missingRoles: [] }];
+    return <ProviderSelector orgs={orgs} eligibleOrgs={orgs} realmAccess="denied" />;
+  }
+  const { nativeOrganizations, authRealm } = getRuntimeConfig();
+  if (nativeOrganizations) {
+    return (
+      <NativeAdminGate whenDenied={authRealm === "master" && !org_id ? <Navigate to="/start" replace /> : undefined}>
+        <NativeProviderSelector />
+      </NativeAdminGate>
+    );
+  }
+  return <PhaseTwoProviderSelector />;
+}
+
+function PhaseTwoProviderSelector() {
+  const access = useOrgAccess();
+  return <ProviderSelector {...access} />;
+}
+
+function NativeProviderSelector() {
+  const { orgs, status } = useNativeOrganizations();
+  return (
+    <ProviderSelector
+      orgs={orgs}
+      eligibleOrgs={orgs}
+      realmAccess="granted"
+      orgListUnavailable={status === "unavailable"}
+    />
+  );
+}
+
+function ProviderSelector({
+  orgs, eligibleOrgs, realmAccess, orgListUnavailable,
+}: OrgAccess & { orgListUnavailable?: boolean }) {
+  const setup = getSetupSession();
   const [query, setQuery] = useState("");
   const navigate = useNavigate();
   const { config } = useWizardConfig();
   const { filterProviders } = useProtocolFilter();
-  const { org_id: initialOrgId } = Route.useSearch();
+  const { nativeOrganizations: native, authRealm } = getRuntimeConfig();
+  const { org_id: orgId = null } = Route.useSearch();
 
-  // Org state — starts from URL param, can be changed via picker
-  const [orgId, setOrgId] = useState<string | null>(initialOrgId ?? null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const { orgs, eligibleOrgs, realmAccess } = useOrgAccess();
-  const orgDisplayNames = useOrgDisplayNames(orgs.length > 0);
+  const orgDisplayNames = useOrgDisplayNames(!native && orgs.length > 0);
 
   // Without realm identity-provider roles, Global (the Keycloak Admin API) can only end in
   // a 403, so it must not be the silent default: the user has to be in an organization.
@@ -395,7 +437,6 @@ function ProviderSelector() {
   };
 
   const handleOrgChange = (id: string | null) => {
-    setOrgId(id);
     navigate({
       to: "/",
       search: id ? { org_id: id } : {},
@@ -411,14 +452,14 @@ function ProviderSelector() {
       )
     : null;
   useEffect(() => {
-    if (autoOrgId) handleOrgChange(autoOrgId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOrgId]);
+    if (autoOrgId) navigate({ to: "/", search: { org_id: autoOrgId }, replace: true });
+  }, [autoOrgId, navigate]);
 
   // The picker is useful when there is an org to switch to, or when the user can't
   // configure Global and should see which orgs exist and what they lack. It waits for
   // realm access so "Global" never flashes up first.
   const showPicker =
+    !setup &&
     realmAccess !== "loading" &&
     (eligibleOrgs.length > 0 || (globalDenied && orgs.length > 0));
 
@@ -442,6 +483,9 @@ function ProviderSelector() {
         )}
       </div>
 
+      {native && !setup && authRealm === "master" && (
+        <Link to="/start" className="text-primary text-sm underline">Choose a realm for SSO setup</Link>
+      )}
       {showPicker && (
         <OrgPicker
           orgId={orgId}
@@ -453,9 +497,18 @@ function ProviderSelector() {
           onChange={handleOrgChange}
         />
       )}
+      {native && showPicker && (
+        <CreateSetupLink key={orgId} organization={orgs.find(org => org.id === orgId)} />
+      )}
+      {setup && <p className="font-medium">Set up SSO for {setup.organizationName}</p>}
 
       {globalDenied && eligibleOrgs.length === 0 && (
         <NoIdpAccessNotice className="w-full max-w-sm" />
+      )}
+      {orgListUnavailable && (
+        <p role="status" className="text-muted-foreground w-full max-w-sm text-center text-xs">
+          Could not load organizations. Reload to try again.
+        </p>
       )}
       {needsOrg && eligibleOrgs.length > 1 && (
         <p className="text-muted-foreground w-full max-w-sm text-center text-xs">
@@ -464,6 +517,7 @@ function ProviderSelector() {
       )}
 
       {/* Provider search card */}
+      <NativeDirectSetupGate orgId={orgId}>
       <div className="bg-card border-border w-full max-w-sm overflow-hidden rounded-xl border shadow-md">
         <div className="border-border border-b p-3">
           <div className="relative">
@@ -544,6 +598,7 @@ function ProviderSelector() {
       <div className="flex w-full max-w-sm justify-center">
         <InstructionsDialog />
       </div>
+      </NativeDirectSetupGate>
     </div>
   );
 }
