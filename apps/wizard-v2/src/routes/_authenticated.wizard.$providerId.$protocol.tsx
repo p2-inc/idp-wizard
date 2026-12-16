@@ -19,6 +19,8 @@ import { useProtocolFilter } from "@/hooks/useProtocolFilter";
 import { useOrgAccess } from "@/hooks/useOrgAccess";
 import { GlobalAccessDeniedGate } from "@/components/org-access";
 import { getOrCreateAlias } from "@/lib/alias";
+import { getRuntimeConfig } from "@/runtime-config";
+import { getSetupSession } from "@/lib/setup-link";
 
 const searchSchema = z.object({
   org_id: z.string().optional(),
@@ -34,19 +36,19 @@ export const Route = createFileRoute(
     if (!provider.protocols.includes(params.protocol as Protocol)) {
       throw redirect({ to: "/wizard/$providerId", params });
     }
+    return { provider };
   },
   component: WizardPage,
 });
 
 function WizardPage() {
   const { providerId, protocol } = Route.useParams();
+  const { provider } = Route.useRouteContext();
   const { org_id: orgId = null } = Route.useSearch();
   const { isEnabled, loading } = useProtocolFilter();
 
-  // Protocols can be disabled per realm (e.g. enableLdap=false). Wait for the
-  // config before deciding, then send direct links back to the protocol picker,
-  // which in turn falls back to the provider list when nothing is left.
-  if (!isEnabled(protocol as Protocol)) {
+  // Send direct links for disabled protocols back to the protocol picker.
+  if (!isEnabled(provider, protocol as Protocol)) {
     if (loading) return null;
     return (
       <Navigate
@@ -64,6 +66,7 @@ function WizardPage() {
   if (protocol === "scim" && !orgId) {
     return <ScimRequiresOrgGate />;
   }
+  if (getRuntimeConfig().nativeOrganizations) return <WizardSession />;
 
   return (
     <OrgScopeGate orgId={orgId}>
@@ -96,10 +99,10 @@ function OrgScopeGate({
 function WizardSession() {
   const { providerId, protocol } = Route.useParams();
   const { org_id: orgId = null } = Route.useSearch();
-  const provider = allProviders.find((p) => p.id === providerId)!;
+  const { provider } = Route.useRouteContext();
 
   const sessionKey = `p2_${providerId}_${protocol}`;
-  const alias = getOrCreateAlias(sessionKey, `${providerId}-${protocol}`);
+  const alias = getSetupSession()?.alias ?? getOrCreateAlias(sessionKey, `${providerId}-${protocol}`);
 
   const apiContext = useWizardApi(orgId);
 

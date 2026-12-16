@@ -18,6 +18,7 @@ import { Link } from "@tanstack/react-router";
 import { useWizardContext, isWizardDirty } from "@/context/WizardContext";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { clearAlias } from "@/lib/alias";
+import { getSetupSession, setupWizard } from "@/lib/setup-link";
 import {
   buildWizardSnapshot,
   clearWizardSnapshot,
@@ -94,7 +95,9 @@ export function WizardRunner({ providerId, protocol, provider }: Props) {
     if (!loader) return;
     loader()
       .then((mod) => {
-        const def = (mod as { default: WizardDefinition }).default;
+        const source = (mod as { default: WizardDefinition }).default;
+        const setup = getSetupSession();
+        const def = setup ? setupWizard(source, setup) : source;
         setDefinition(def);
         // Seed a readable IdP display name (e.g. "Okta SAML") rather than
         // exposing the generated alias. Editable on the confirmation step.

@@ -3,6 +3,7 @@ package io.phasetwo.wizard;
 import com.google.common.collect.ImmutableMap;
 import jakarta.activation.MimetypesFileTypeMap;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.OPTIONS;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -19,7 +20,6 @@ import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -38,16 +38,33 @@ public class WizardResourceProvider implements RealmResourceProvider {
   private final KeycloakSession session;
   private final String authRealmOverride;
   private final String version;
+  private final boolean nativeOrganizationSetup;
 
   public WizardResourceProvider(KeycloakSession session, String authRealmOverride, String version) {
+    this(session, authRealmOverride, version, false);
+  }
+
+  public WizardResourceProvider(
+      KeycloakSession session,
+      String authRealmOverride,
+      String version,
+      boolean nativeOrganizations) {
     this.session = session;
     this.authRealmOverride = authRealmOverride;
     this.version = version;
+    this.nativeOrganizationSetup =
+        nativeOrganizations && WizardResourceProviderFactory.VERSION_V2.equals(version);
   }
 
   @Override
   public Object getResource() {
     return this;
+  }
+
+  @Path("setup")
+  public NativeSetupLinks setupLinks() {
+    if (!nativeOrganizationSetup) throw new NotFoundException();
+    return new NativeSetupLinks(session);
   }
 
   private void setupCors() {
@@ -205,17 +222,16 @@ public class WizardResourceProvider implements RealmResourceProvider {
   public Response keycloakJson() {
     log.trace("keycloak.json");
     setupCors();
-    RealmModel realm = session.getContext().getRealm();
     UriInfo uriInfo = session.getContext().getUri();
-    Map json =
-        ImmutableMap.of(
-            "realm",
-            authRealmOverride,
-            "auth-server-url",
-            getBaseUrl(uriInfo),
-            "resource",
-            "idp-wizard");
-    return Response.ok(json).build();
+    var json =
+        ImmutableMap.<String, String>builder()
+            .put("realm", authRealmOverride)
+            .put("auth-server-url", getBaseUrl(uriInfo))
+            .put("resource", WizardResourceProviderFactory.CONFIG_CLIENT_ID);
+    if (nativeOrganizationSetup) {
+      json.put("organizationProvider", "keycloak");
+    }
+    return Response.ok(json.build()).build();
   }
 
   @GET

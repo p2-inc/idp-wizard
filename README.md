@@ -108,10 +108,41 @@ Both apps are built on every `mvn package` and land under `theme/wizard/login/re
 
 ### Dependencies
 
-This extension depends on the following extensions. Install their JARs alongside this one; see each repo for installation instructions.
+The wizard uses Phase Two Organizations by default.
 
 - [keycloak-orgs](https://github.com/p2-inc/keycloak-orgs)
 - [keycloak-scim](https://github.com/p2-inc/keycloak-scim) (not currently used or required)
+
+#### Native Keycloak Organizations (wizard-v2)
+
+Install the wizard JAR on Keycloak 26.8.2 and enable Organizations in the target realm. Set the following environment variable in your Keycloak deployment. The wizard reads it when Keycloak starts.
+
+```dotenv
+KC_SPI_REALM_RESTAPI_EXTENSION__WIZARD__ORGANIZATION_PROVIDER=keycloak
+```
+
+This server-wide setting accepts `phasetwo` (default) or `keycloak`. Native organization setup requires wizard-v2. The v1 organization workflow requires the Phase Two backend. Provision native organizations before switching an existing Phase Two deployment. Native mode assigns the built-in `kc-admin-api` scope to the `idp-wizard` client in new and existing realms. If you override the authentication realm, register the target realm's wizard redirect URI on the authentication realm's client.
+
+For direct setup, open `/realms/{realm}/wizard/`. Choose Global for a realm-wide provider or select an organization (also available via `?org_id={id}`). Organization setup requires permission to view and manage that organization and to manage realm identity providers. Keycloak creates the provider and links it to the organization in one transaction. Manage mappers for a provider shared by multiple organizations in the realm's identity provider settings. For email-domain redirection, enable **Redirect when email domain matches** for the provider in the organization's settings. IdP-initiated flows that create a companion client also require permission to create clients. Organization SCIM and pending validation use the Phase Two backend.
+
+##### Share a native SSO setup link
+
+Open `/realms/{realm}/wizard/start` using the name of your sign-in realm. A realm-local operator goes directly to that realm’s organizations. An operator signed into `master` opens `/realms/master/wizard/start` and chooses a realm where they can manage SSO. Select the organization, then **Create SSO setup link** and **Copy link**. Keycloak prompts for sign-in if needed.
+
+Issuing a link requires permission to view the organization and `manage-identity-providers`. The built-in `view-organizations` and `manage-identity-providers` client roles are sufficient. Assign them on `realm-management` for a realm-local user, or `{realm}-realm` for a master user. The latter permission grants realm-wide IdP management through Keycloak's standard Admin API. The customer needs only the link and can configure one new SAML or client-secret OIDC provider and its profile mappers for that organization.
+
+A backend can issue the same link with an authorized Admin API token. Authorize the requester for the target organization before issuing on their behalf. Use this endpoint on the admin hostname if the frontend host cannot reach the Admin API.
+
+```sh
+curl --request POST --header "Authorization: Bearer $ACCESS_TOKEN" \
+  "$KEYCLOAK_URL/admin/realms/$REALM/wizard/organizations/$ORG_ID/setup-links"
+```
+
+The `201 Created` response contains `url` and `expiresAt` (Unix seconds). The link is redeemable once within 24 hours. The resulting tab session lasts up to one hour, capped by the link expiry. The organization and provider alias are fixed at issuance. Keycloak stores temporary grants under hashed credentials in its single-use store. A full restart on stock Keycloak 26.8.2 can clear these grants from the `actionTokens` cache. Saved providers and mappers persist.
+
+Delegated setup requires the built-in first broker login flow, a signing certificate for SAML, and a JWKS endpoint for OIDC. The recipient's browser fetches HTTPS metadata. If the directory blocks cross-origin reads, use the generic SAML file upload or enter endpoints manually in the generic OIDC guide.
+
+To run the native integration tests, set `KC_BASE_URL`, `KC_ADMIN_USER`, and `KC_ADMIN_PASS` for a test instance with the wizard installed. Run `pnpm exec playwright test --config e2e-native` from `apps/wizard-v2`.
 
 > :information_source: How the two wizard versions differ, and how the default is chosen, is documented in [apps/wizard-v2/README.md](apps/wizard-v2/README.md#choosing-between-wizard-v1-and-wizard-v2).
 

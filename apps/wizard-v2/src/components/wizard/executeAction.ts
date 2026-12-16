@@ -30,6 +30,8 @@ import { resolveValue, resolveTemplate, buildTemplateContext } from "./resolveTe
 import { clearAlias } from "@/lib/alias";
 import { resolveIdpTestLink } from "@/lib/idp-test-link";
 import { fetchWithAuth } from "@/oidc";
+import { nativeOrganizationWriteError } from "@/api/native-organizations";
+import { getSetupSession, setupSessionError } from "@/lib/setup-link";
 import {
   describeHttpError,
   idpConflictMessage,
@@ -540,7 +542,10 @@ export async function executeAction(
       const allowed = httpAction.allowStatuses?.includes(result.status) ?? false;
       if (!result.ok && !allowed) {
         const scope = errorScopeFor(url, params.orgId);
-        const errorMsg = describeHttpError({
+        const nativeError = getSetupSession()
+          ? setupSessionError(result.status, result.data)
+          : nativeOrganizationWriteError(params.orgId, httpAction.endpoint, result.status);
+        const errorMsg = nativeError ?? describeHttpError({
           status: result.status,
           data: result.data,
           fallback: httpAction.messages?.error,
@@ -585,6 +590,7 @@ export async function executeAction(
       }
 
       // Dispatch listed reducer actions
+      let setupSuccess: ReducerAction | undefined;
       if (dispatchList) {
         for (const d of dispatchList) {
           if (typeof d === "string") {
@@ -595,6 +601,11 @@ export async function executeAction(
               reducerAction.type === "SUBMIT_SUCCESS" &&
               httpAction.endpoint === "createIdp"
             ) {
+              // A setup connection is complete only after its mappers have been saved.
+              if (getSetupSession()) {
+                setupSuccess = reducerAction;
+                continue;
+              }
               const idpTestLink = await resolveIdpTestLink({
                 getIdpUrl: params.api.endpoints.getIdp(currentState.alias),
                 testLoginUrl: () => params.api.testLoginUrl(currentState.alias),
@@ -627,6 +638,7 @@ export async function executeAction(
           if (!chainResult.ok) return chainResult;
         }
       }
+      if (setupSuccess) localDispatch(setupSuccess);
     }
 
     const successMsg = httpAction.messages?.success;

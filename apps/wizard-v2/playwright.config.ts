@@ -76,6 +76,8 @@ export default defineConfig({
     // provider-selector smoke tests + wizard-completion tests (API mocked)
     {
       name: "chromium",
+      // Tests that simulate OIDC identities run in the default mock project.
+      grepInvert: isIntegration ? /@mock-oidc/ : undefined,
       testIgnore: isIntegration
         ? [/auth\.setup\.ts/]
         : [/auth\.setup\.ts/, /organizations\.spec\.ts/],

@@ -12,6 +12,7 @@ export interface Provider {
   name: string;
   logo: string;
   protocols: Protocol[];
+  oidcRequiresPrivateKey?: boolean;
 }
 
 export const genericProviders: Provider[] = [
@@ -188,6 +189,7 @@ export const providers: Provider[] = [
     name: "Login.gov",
     logo: "login-gov.svg",
     protocols: ["oidc"],
+    oidcRequiresPrivateKey: true,
   },
   {
     id: "microsoft",
