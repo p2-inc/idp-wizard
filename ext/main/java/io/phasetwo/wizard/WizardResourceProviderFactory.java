@@ -26,6 +26,7 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
   public static final String CONFIG_CLIENT_ID = "idp-wizard";
   public static final String CONFIG_NAME = "IdP Config Wizard";
   public static final String CONFIG_DESCRIPTION = "Wizards for configuring various vendor IdPs.";
+  public static final String ADMIN_API_SCOPE = "kc-admin-api";
   public static final String TESTER_CLIENT_ID = "idp-tester";
   public static final String TESTER_NAME = "IdP Tester";
   public static final String TESTER_DESCRIPTION = "Testing for validating vendor IdPs.";
@@ -273,6 +274,29 @@ public class WizardResourceProviderFactory implements RealmResourceProviderFacto
             });
     setOrganizationRoleMapper(client);
     setOrganizationIdMapper(client);
+    addAdminApiScope(realm, client);
+  }
+
+  /**
+   * From 26.8.2 Keycloak answers 401 to an Admin API call whose token lacks the audience this scope
+   * adds, and gives the scope to no client but its own. A default scope, because the wizard does not
+   * request it. Realms on an older Keycloak have no such scope.
+   */
+  static void addAdminApiScope(RealmModel realm, ClientModel client) {
+    if (client.getClientScopes(true).containsKey(ADMIN_API_SCOPE)) return;
+    realm
+        .getClientScopesStream()
+        .filter(scope -> ADMIN_API_SCOPE.equals(scope.getName()))
+        .findFirst()
+        .ifPresent(
+            scope -> {
+              // addClientScope skips a scope the client already has as optional
+              client.removeClientScope(scope);
+              client.addClientScope(scope, true);
+              log.infof(
+                  "Added %s to %s in realm %s",
+                  ADMIN_API_SCOPE, client.getClientId(), realm.getName());
+            });
   }
 
   private void setAuthFlow(RealmModel realm, ClientModel client, String binding, String flowAlias) {

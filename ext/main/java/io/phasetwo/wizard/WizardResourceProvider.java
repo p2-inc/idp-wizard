@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.forms.login.freemarker.FreeMarkerLoginFormsProvider;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.services.cors.Cors;
@@ -205,6 +206,7 @@ public class WizardResourceProvider implements RealmResourceProvider {
   public Response keycloakJson() {
     log.trace("keycloak.json");
     setupCors();
+    repairWizardClient();
     RealmModel realm = session.getContext().getRealm();
     UriInfo uriInfo = session.getContext().getUri();
     Map json =
@@ -216,6 +218,19 @@ public class WizardResourceProvider implements RealmResourceProvider {
             "resource",
             "idp-wizard");
     return Response.ok(json).build();
+  }
+
+  /**
+   * Clients created before the realm ran on a Keycloak that checks the Admin API audience lack the
+   * scope. Both frontends load keycloak.json before logging in, so repairing here puts it in the
+   * first token.
+   */
+  private void repairWizardClient() {
+    RealmModel authRealm = session.realms().getRealmByName(authRealmOverride);
+    if (authRealm == null) return;
+    ClientModel client =
+        authRealm.getClientByClientId(WizardResourceProviderFactory.CONFIG_CLIENT_ID);
+    if (client != null) WizardResourceProviderFactory.addAdminApiScope(authRealm, client);
   }
 
   @GET
